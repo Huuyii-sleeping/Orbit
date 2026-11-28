@@ -228,8 +228,8 @@ describe("compileWorkflow", () => {
       kind: "parallel",
       merge: { nodeId: "merge", strategy: "ordered", allowMissing: false },
       branches: [
-        { id: "left", order: 0, entryNodeId: "left-node", graph: { topology: { orderedNodeIds: ["left-node"] } } },
-        { id: "right", order: 1, entryNodeId: "right-node", graph: { topology: { orderedNodeIds: ["right-node"] } } },
+        { id: "left", order: 0, entryNodeId: "left-node", graph: { topology: { orderedNodeIds: ["left-node"] }, exitEdges: [expect.objectContaining({ sourceNodeId: "left-node", targetNodeId: "merge" })] } },
+        { id: "right", order: 1, entryNodeId: "right-node", graph: { topology: { orderedNodeIds: ["right-node"] }, exitEdges: [expect.objectContaining({ sourceNodeId: "right-node", targetNodeId: "merge" })] } },
       ],
     });
   });

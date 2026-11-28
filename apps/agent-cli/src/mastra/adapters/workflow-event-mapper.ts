@@ -199,6 +199,7 @@ export class MastraWorkflowEventMapper {
   private readonly nativeRunId: string;
   private readonly productNodeIds?: Set<string>;
   private readonly controlStepNodeIds = new Map<string, string>();
+  private readonly internalParallelStepIds = new Set<string>();
   private readonly emitted = new Set<string>();
   private currentNodeId?: string;
 
@@ -210,6 +211,7 @@ export class MastraWorkflowEventMapper {
         for (const node of nodes) {
           this.productNodeIds!.add(node.id);
           if (node.kind === "parallel") {
+            for (const suffix of ["prepare", "dispatcher", "bounded-foreach"]) this.internalParallelStepIds.add(`${node.id}-${suffix}`);
             this.controlStepNodeIds.set(`${node.id}-container`, node.id);
             this.controlStepNodeIds.set(`${node.id}-bounded-foreach`, node.id);
             this.controlStepNodeIds.set(`${node.id}-dispatcher`, node.id);
@@ -256,6 +258,8 @@ export class MastraWorkflowEventMapper {
     if (chunk.runId !== undefined && chunk.runId !== this.nativeRunId) {
       throw new Error(`Mastra Workflow runId 不一致：expected ${this.nativeRunId}, received ${chunk.runId}`);
     }
+    // 调度描述符和原生 foreach 的结果包含内部 frame；只公开容器及分支业务进度。
+    if ((chunk.type === "workflow-step-start" || chunk.type === "workflow-step-result") && this.internalParallelStepIds.has(nativeLeafStepId(chunk.payload.id))) return [];
     if (chunk.type === "workflow-start") return this.unique([{ type: "run.status", status: "running" }]);
     if (chunk.type === "workflow-canceled") return this.unique([{ type: "run.status", status: "cancelled" }]);
     if (chunk.type === "workflow-paused") return this.unique([{ type: "run.status", status: "waiting" }]);
@@ -300,7 +304,11 @@ export class MastraWorkflowEventMapper {
       const nodeId = this.productNodeId(chunk.payload.id);
       if (!nodeId) return [];
       this.currentNodeId = nodeId;
-      const status = productNodeStatus(chunk.payload.status);
+      // collect 将业务失败放进成功返回的 frame；原生 success 只表示收集步骤完成。
+      const failure = isFrame(chunk.payload.output) ? chunk.payload.output.instanceFailure : undefined;
+      const status = failure
+        ? failure.nodeId === nodeId ? "failed" : "skipped"
+        : productNodeStatus(chunk.payload.status);
       const output = nodeOutput(nodeId, chunk.payload.output);
       const identity = eventIdentity(chunk.payload.output ?? chunk.payload.payload, nodeId);
       return this.unique([
@@ -309,7 +317,7 @@ export class MastraWorkflowEventMapper {
           nodeId,
           status,
           attempt: status === "pending" || status === "skipped" ? 0 : 1,
-          error: status === "failed" ? tripwireError(chunk.payload.tripwire, nodeId) : undefined,
+          error: status === "failed" ? instanceError(failure, nodeId) ?? tripwireError(chunk.payload.tripwire, nodeId) : undefined,
           ...identity,
         },
         ...(output ? [{ type: "node.output" as const, nodeId, output, ...identity }] : []),
@@ -385,6 +393,12 @@ export class MastraWorkflowEventMapper {
     if (payload.kind === "delta" && typeof payload.delta === "string") {
       return [{ type: "node.output", nodeId: payload.nodeId, output: { delta: payload.delta }, delta: payload.delta, ...identity }];
     }
+    if (payload.kind === "status" && payload.status && Number.isInteger(payload.attempt)) {
+      return [{ type: "node.status", nodeId: payload.nodeId, status: payload.status, attempt: payload.attempt!, error: payload.error, ...identity }];
+    }
+    if (payload.kind === "input" && payload.input && typeof payload.input === "object") {
+      return [{ type: "node.input", nodeId: payload.nodeId, input: payload.input, agentVersion: payload.agentVersion, ...identity }];
+    }
     if (
       payload.kind === "log"
       && (payload.level === "debug" || payload.level === "info" || payload.level === "warning" || payload.level === "error")
@@ -402,12 +416,17 @@ export class MastraWorkflowEventMapper {
     const events: WorkflowRuntimeEventInput[] = [];
     for (const [nodeId, node] of Object.entries(next.nodeRuns)) {
       if (previous.nodeRuns[nodeId]?.status === node.status) continue;
+      const child = Object.values(previous.childRuns ?? {}).find((item) => item.parentNodeId === nodeId && !item.instanceId);
       events.push({
         type: "node.status",
         nodeId,
         status: node.status,
         attempt: node.attempt,
         error: node.error,
+        // 根 Agent 的结束事件须携带开始时记录的子运行身份。
+        ...(child
+          ? { childRunId: child.childRunId }
+          : {}),
       });
       if (node.output) events.push({ type: "node.output", nodeId, output: node.output });
     }

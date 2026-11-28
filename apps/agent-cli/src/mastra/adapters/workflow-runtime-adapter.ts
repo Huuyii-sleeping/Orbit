@@ -386,8 +386,8 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
     cancelled: boolean,
     mapper: MastraWorkflowEventMapper,
   ): Promise<WorkflowRunSnapshot> {
-    const previous = record.snapshot;
-    const mapped = mapMastraWorkflowResult(record, result, cancelled);
+    const previous = await this.projectSnapshot(record.snapshot);
+    const mapped = mapMastraWorkflowResult({ ...record, snapshot: previous }, result, cancelled);
     const snapshot = await this.enrichWaitingSnapshot(record, mapped);
     await this.finishRecord(record, snapshot);
     await this.emitSnapshotDelta(previous, snapshot, mapper);

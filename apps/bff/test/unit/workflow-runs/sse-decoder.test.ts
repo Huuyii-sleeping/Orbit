@@ -20,6 +20,12 @@ describe("WorkflowSseDecoder", () => {
     expect(WorkflowSseDecoder.runtimeEvent(frames[1]!)).toMatchObject({ id: 2, type: "run.status", status: "running" });
   });
 
+  it("接收 Agent 真实输入事件并拒绝非对象输入", () => {
+    const event = { id: 1, runId: "r", at: 2, type: "node.input", nodeId: "report", input: { translation: "译文", review: "通过" } };
+    expect(WorkflowSseDecoder.runtimeEvent(`data: ${JSON.stringify(event)}\n\n`)).toEqual(event);
+    expect(WorkflowSseDecoder.runtimeEvent(`data: ${JSON.stringify({ ...event, input: [] })}\n\n`)).toBeUndefined();
+  });
+
   it("拒绝缺少既有事件必填字段的畸形 frame", () => {
     expect(WorkflowSseDecoder.runtimeEvent(
       'data: {"id":1,"runId":"run-1","at":1,"type":"node.status","nodeId":"node-1","status":"running"}\n\n',

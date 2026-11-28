@@ -152,12 +152,12 @@ export class SqliteWorkflowRunsRepository implements WorkflowRunsRepository {
       // Runtime 已返回终态时，历史节点状态只归档，不覆盖权威快照。
       if (event.type === "node.status" && ["succeeded", "failed", "cancelled"].includes(current.status)) return true;
       let projected = applyWorkflowRuntimeEventToSnapshot(current, event);
-      if (event.type === "node.status" || event.type === "node.output") {
+      if (event.type === "node.status" || event.type === "node.output" || event.type === "node.input") {
         const nodeEvent = event;
-        const sameNode = later.filter((item) => (item.type === "node.status" || item.type === "node.output") && item.nodeId === nodeEvent.nodeId);
+        const sameNode = later.filter((item) => (item.type === "node.status" || item.type === "node.output" || item.type === "node.input") && item.nodeId === nodeEvent.nodeId);
         const sameField = sameNode.filter((item) => item.type === nodeEvent.type);
         if (sameField.length > 0) projected = { ...projected, nodeRuns: current.nodeRuns };
-        if (sameField.some((item) => (item.type === "node.status" || item.type === "node.output") && item.instanceId === nodeEvent.instanceId)) {
+        if (sameField.some((item) => (item.type === "node.status" || item.type === "node.output" || item.type === "node.input") && item.instanceId === nodeEvent.instanceId)) {
           projected = { ...projected, nodeInstances: current.nodeInstances, childRuns: current.childRuns };
         }
       }

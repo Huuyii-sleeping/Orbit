@@ -31,6 +31,7 @@ const roots: Array<{ root: string; persistenceEnabled: boolean }> = [];
 const inMemoryMastras: Mastra[] = [];
 const ENABLED_STAGE_E_CAPABILITIES = {
   parallelMerge: true,
+  parallelFailFast: true,
   iteration: true,
   boundedLoop: true,
   nestedWorkflow: true,
@@ -450,7 +451,7 @@ async function fixture(
 defineWorkflowRuntimePortContract("Mastra", fixture);
 
 describe("mastra/adapters/workflow-runtime-adapter", () => {
-  it("默认开放已验证阶段 E 能力，并在编译前拒绝 Parallel/Merge", async () => {
+  it("默认开放 collect 并行，并在编译前拒绝 fail-fast", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "orbit-mastra-workflow-capabilities-"));
     roots.push({ root, persistenceEnabled: false });
     const mastra = new Mastra({
@@ -468,7 +469,8 @@ describe("mastra/adapters/workflow-runtime-adapter", () => {
       start: true,
       restartRecovery: true,
       stageE: {
-        parallelMerge: false,
+        parallelMerge: true,
+        parallelFailFast: false,
         iteration: true,
         boundedLoop: true,
         nestedWorkflow: true,
@@ -490,7 +492,7 @@ describe("mastra/adapters/workflow-runtime-adapter", () => {
       mode: "draft",
     })).rejects.toMatchObject({
       code: "RUNTIME_CAPABILITY_UNSUPPORTED",
-      message: expect.stringContaining("parallelMerge"),
+      message: expect.stringContaining("parallelFailFast"),
     });
     await expect(port.start({
       workflow: workflow("done"),

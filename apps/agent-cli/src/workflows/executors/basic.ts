@@ -1,4 +1,5 @@
 import { Script, createContext } from "node:vm";
+import { resolveConditionMode } from "@orbit/workflow-core";
 import type {
   ConditionNodeConfig,
   EndNodeConfig,
@@ -11,7 +12,8 @@ import type { WorkflowNodeExecutor } from "../executor-registry.js";
 
 function expressionContext(inputs: Record<string, unknown>): Record<string, unknown> {
   const values = Object.values(inputs);
-  return { ...inputs, input: inputs, value: inputs.value ?? inputs.in ?? values[0] };
+  const value = Object.hasOwn(inputs, "value") ? inputs.value : Object.hasOwn(inputs, "in") ? inputs.in : values[0];
+  return { ...inputs, input: inputs, value };
 }
 
 function evaluateExpression(expression: string, inputs: Record<string, unknown>): unknown {
@@ -69,9 +71,16 @@ export function createBasicWorkflowExecutors(knowledgeService?: WorkflowKnowledg
       identity: { id: "workflow.condition", version: 1 },
       async execute(context) {
         const config = context.node.config as ConditionNodeConfig;
-        const selected = config.cases.find((item) => Boolean(evaluateExpression(item.expression, context.inputs)));
+        const bindings = await context.variables.resolveValue(config.inputBindings ?? {}) as Record<string, unknown>;
+        const inputs = { ...context.inputs, ...bindings };
+        const mode = resolveConditionMode(config);
+        const value = mode === "boolean" || !config.mode ? evaluateExpression(config.expression, inputs) : true;
+        // 旧草稿保留按顺序首次命中的规则；新节点的 true/false 路由由主表达式决定。
+        const selected = mode === "boolean"
+          ? config.cases.find((item) => item.id === String(value))
+          : config.cases.find((item) => Boolean(evaluateExpression(item.expression, inputs)));
         if (!selected) throw new Error(`条件节点 ${context.node.id} 没有命中任何分支。`);
-        return { outputs: { selected: selected.id, value: evaluateExpression(config.expression, context.inputs) }, selectedPortIds: [selected.id] };
+        return { outputs: { selected: selected.id, value }, selectedPortIds: [selected.id] };
       },
     },
     {

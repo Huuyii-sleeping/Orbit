@@ -66,7 +66,7 @@ function migrateNode(node: LegacyNode): WorkflowNode {
   }
   if (type === "condition") {
     const definition = builtinNodeRegistry.get("condition")!;
-    const config = { expression: node.condition ?? "value > 0", cases: [{ id: "true", label: "是", expression: "true" }, { id: "false", label: "否", expression: "false" }] };
+    const config = { ...definition.createDefaultConfig(), expression: node.condition ?? "value > 0" };
     return { kind: "builtin", id: node.id, type, version: definition.version, label: node.label, position: node.position, description: node.note, config, ports: definition.createPorts(config) };
   }
   if (type === "tool") {

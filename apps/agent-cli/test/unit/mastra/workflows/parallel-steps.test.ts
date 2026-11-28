@@ -46,6 +46,17 @@ function parallelNode(): WorkflowIRParallelNode {
 }
 
 describe("parallel prepare step", () => {
+  it("并行分支 identity 包含父实例、子流程路径与循环坐标，恢复时保持稳定", () => {
+    const frame = createMastraWorkflowFrame({ productRunId: "same-run", instanceId: "outer-item-0", executionPath: ["items"], containerContexts: { items: { inputs: {}, index: 0 } } });
+    const identities = (value: typeof frame) => prepareParallelBranchDescriptors(parallelNode(), value).map((item) => item.instanceId);
+    const first = identities(frame);
+    expect(identities(structuredClone(frame))).toEqual(first);
+    expect(identities({ ...frame, instanceId: "outer-item-1" })).not.toEqual(first);
+    expect(identities({ ...frame, executionPath: ["other-subworkflow", "items"] })).not.toEqual(first);
+    expect(identities({ ...frame, containerContexts: { items: { inputs: {}, index: 1 } } })).not.toEqual(first);
+    expect(identities({ ...frame, containerContexts: { loop: { inputs: {}, iteration: 1 } } })).not.toEqual(identities({ ...frame, containerContexts: { loop: { inputs: {}, iteration: 2 } } }));
+  });
+
   it("按 IR order 输出稳定 branch descriptors 和实例 identity", () => {
     const frame = createMastraWorkflowFrame({
       productRunId: "run-1",

@@ -62,6 +62,21 @@ describe("SqliteWorkflowRunsRepository", () => {
     }
   });
 
+  it("终态后补齐输入和固定版本，重建仓库后仍可查看", async () => {
+    const { database, repository } = await createRepository();
+    try {
+      repository.saveRun({ ...queuedRun(), status: "succeeded", finishedAt: 40, nodeRuns: { node1: { nodeId: "node1", status: "succeeded", attempt: 1 } } });
+      const agentVersion = { id: "v1", agentProfileId: "a", version: 1, contentHash: "hash" };
+      repository.saveEvent({ id: 1, runId: "run-1", at: 20, type: "node.input", nodeId: "node1", childRunId: "child-1", input: { translation: "译文", review: "通过" }, agentVersion });
+      const restored = new SqliteWorkflowRunsRepository(database, { now: () => 50 });
+      expect(restored.getRun("run-1")).toMatchObject({
+        status: "succeeded", nodeRuns: { node1: { status: "succeeded", input: { translation: "译文", review: "通过" } } },
+        childRuns: { "child-1": { agentVersion } },
+      });
+      expect(restored.listByWorkflow("workflow-1")[0]?.id).toBe("run-1");
+    } finally { database.onModuleDestroy(); }
+  });
+
   it("乱序与重放事件不会让终态回退，也不会丢弃其他节点的迟到事件", async () => {
     const { database, repository } = await createRepository();
     try {

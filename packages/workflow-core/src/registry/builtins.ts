@@ -170,10 +170,22 @@ const definitions: { [T in BuiltinNodeType]: NodeDefinition<T> } = {
     color: "#f59e0b",
     inspectorId: "condition",
     executor: { id: "workflow.condition", version: 1 },
-    configSchema: { type: "object", required: ["expression", "cases"] },
-    createDefaultConfig: () => ({ expression: "value > 0", cases: [{ id: "true", label: "是", expression: "true" }, { id: "false", label: "否", expression: "false" }] }),
+    configSchema: { type: "object", required: ["expression", "cases"], properties: {
+      mode: { type: "string", enum: ["boolean", "cases"] },
+      inputBindings: { type: "object" },
+      cases: { type: "array", items: { type: "object", required: ["id", "label", "expression"] } },
+    } },
+    createDefaultConfig: () => ({ mode: "boolean", inputBindings: {}, expression: "value > 0", cases: [{ id: "true", label: "是", expression: "true" }, { id: "false", label: "否", expression: "false" }] }),
     createPorts: (config) => ({ inputs: [input("in", "待判断数据", "any", true)], outputs: config.cases.map((item) => output(item.id, item.label)) }),
-    validate: (config, nodeId) => requiredText(nodeId, "expression", config.expression, "条件表达式"),
+    validate: (config, nodeId) => [
+      ...(config.mode === "cases" ? [] : requiredText(nodeId, "expression", config.expression, "条件表达式")),
+      ...uniqueIds(nodeId, "cases", config.cases, "条件分支"),
+      ...(config.cases.length === 0 ? [{ code: "node.condition.cases", severity: "error" as const, message: "条件节点至少需要一个分支。", location: { kind: "node" as const, nodeId } }] : []),
+      ...config.cases.flatMap((item, index) => requiredText(nodeId, `cases.${index}.expression`, item.expression, "分支表达式")),
+      ...(config.mode === "boolean" && (config.cases.length !== 2 || !["true", "false"].every((id) => config.cases.some((item) => item.id === id))) ? [{
+        code: "node.condition.boolean-branches", severity: "error" as const, message: "是/否判断必须保留 true 和 false 两个分支。", location: { kind: "node" as const, nodeId },
+      }] : []),
+    ],
   },
   template: {
     type: "template",
@@ -242,7 +254,7 @@ const definitions: { [T in BuiltinNodeType]: NodeDefinition<T> } = {
     createDefaultConfig: () => ({
       branches: [{ id: "branch-1", label: "分支 1" }, { id: "branch-2", label: "分支 2" }],
       maxConcurrency: 2,
-      failurePolicy: "fail-fast",
+      failurePolicy: "collect",
     }),
     createPorts: (config) => ({
       inputs: [input("in", "输入", "any", true)],
@@ -279,9 +291,9 @@ const definitions: { [T in BuiltinNodeType]: NodeDefinition<T> } = {
       },
     },
     createDefaultConfig: () => ({ parallelNodeId: "", strategy: "ordered", allowMissing: false }),
-    createPorts: () => ({
+    createPorts: (config) => ({
       inputs: [{ ...input("branches", "分支结果", "any", true), multiple: true }],
-      outputs: [output("result", "聚合结果", "object")],
+      outputs: [output("result", "聚合结果", config.strategy === "ordered" ? "array" : "object")],
     }),
     validate: (config, nodeId) => requiredText(nodeId, "parallelNodeId", config.parallelNodeId, "Parallel 节点"),
   },

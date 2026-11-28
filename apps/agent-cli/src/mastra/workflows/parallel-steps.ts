@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { WorkflowIRParallelNode } from "@orbit/workflow-core";
+import { stableSerialize, type WorkflowIRParallelNode } from "@orbit/workflow-core";
 import { createStep, createWorkflow, type AnyWorkflow } from "@mastra/core/workflows";
 import { z } from "zod";
 import {
@@ -74,13 +74,19 @@ export const MASTRA_PARALLEL_MERGE_INPUT_SCHEMA = z.object({
   results: MASTRA_PARALLEL_BRANCH_RESULTS_SCHEMA,
 });
 
-function parallelInstanceId(productRunId: string, parallelNodeId: string, branchId: string): string {
+function parallelInstanceId(frame: MastraWorkflowFrame, parallelNodeId: string, branchId: string): string {
+  // 同一并行节点可在不同迭代或子流程中重复出现，不能只按父 run + 节点生成身份。
+  const parentCoordinates = Object.entries(frame.containerContexts)
+    .map(([id, context]) => [id, context.index ?? null, context.iteration ?? null])
+    .sort(([left], [right]) => String(left).localeCompare(String(right)));
   const digest = createHash("sha256")
-    .update(productRunId)
+    .update(frame.productRunId)
     .update("\0")
     .update(parallelNodeId)
     .update("\0")
     .update(branchId)
+    .update("\0")
+    .update(stableSerialize([frame.instanceId ?? null, frame.executionPath, parentCoordinates]))
     .digest("hex")
     .slice(0, 24);
   return `parallel-${digest}`;
@@ -94,7 +100,7 @@ export function prepareParallelBranchDescriptors(
   return [...node.branches]
     .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id))
     .map((branch) => {
-      const instanceId = parallelInstanceId(frame.productRunId, node.id, branch.id);
+      const instanceId = parallelInstanceId(frame, node.id, branch.id);
       return {
         parallelNodeId: node.id,
         branchId: branch.id,
@@ -179,6 +185,26 @@ export function createMastraParallelBranchWorkflow(
 function branchOutput(node: WorkflowIRParallelNode, branchId: string, frame: MastraWorkflowFrame): unknown {
   const branch = node.branches.find((candidate) => candidate.id === branchId);
   if (!branch) throw new Error(`Parallel ${node.id} 收到未知分支 ${branchId}。`);
+  if (branch.graph.exitEdges?.length) {
+    // 分支可从条件出口直接进入父 Merge，输出来自本次活动路径的真实出口。
+    const active = new Set<string>();
+    const pending = [branch.entryNodeId];
+    while (pending.length) {
+      const current = pending.pop()!;
+      if (active.has(current)) continue;
+      active.add(current);
+      const selected = frame.selectedPorts[current];
+      for (const edge of branch.graph.edges) {
+        if (edge.sourceNodeId === current && (!selected?.length || selected.includes(edge.sourcePortId))) pending.push(edge.targetNodeId);
+      }
+    }
+    const sources = [...new Set(branch.graph.exitEdges.filter((edge) => {
+      const selected = frame.selectedPorts[edge.sourceNodeId];
+      return active.has(edge.sourceNodeId) && (!selected?.length || selected.includes(edge.sourcePortId));
+    }).map((edge) => edge.sourceNodeId))];
+    if (sources.length === 1) return frame.nodeOutputs[sources[0]!];
+    if (sources.length > 1) return Object.fromEntries(sources.map((id) => [id, frame.nodeOutputs[id]]));
+  }
   const terminalIds = branch.graph.topology.terminalNodeIds;
   if (terminalIds.length === 1) return frame.nodeOutputs[terminalIds[0]!] ?? frame.output;
   if (terminalIds.length > 1) return Object.fromEntries(terminalIds.map((nodeId) => [nodeId, frame.nodeOutputs[nodeId]]));
@@ -298,9 +324,11 @@ export function mergeParallelBranchResults(
     throw Object.assign(new Error(failed.error.message), { code: failed.error.code, branchId: failed.branchId });
   }
   const nodeOutputs = { ...parentFrame.nodeOutputs };
+  const nodeEventIdentities = { ...parentFrame.nodeEventIdentities };
   const selectedPorts = { ...parentFrame.selectedPorts };
   const skippedNodeIds = new Set(parentFrame.skippedNodeIds);
   for (const result of ordered) {
+    if (result.status !== "skipped") Object.assign(nodeEventIdentities, result.frame.nodeEventIdentities);
     if (result.status !== "succeeded") continue;
     Object.assign(nodeOutputs, result.frame.nodeOutputs);
     Object.assign(selectedPorts, result.frame.selectedPorts);
@@ -312,6 +340,7 @@ export function mergeParallelBranchResults(
     : Object.fromEntries(summaries.map(({ branchId, ...summary }) => [branchId, summary]));
   return {
     ...parentFrame,
+    nodeEventIdentities,
     nodeOutputs: {
       ...nodeOutputs,
       [node.id]: { branches: summaries },

@@ -6,6 +6,19 @@ import {
 } from "../../../src/registry/builtins.js";
 
 describe("builtinNodeRegistry", () => {
+  it("多路规则不要求隐藏的主表达式，空分支与重复出口仍被阻断", () => {
+    const definition = builtinNodeRegistry.get("condition")!;
+    const config = { ...definition.createDefaultConfig(), mode: "cases" as const, expression: "", cases: [{ id: "fallback", label: "兜底", expression: "true" }] };
+    expect(definition.validate(config, "condition")).toEqual([]);
+    expect(definition.validate({ ...config, cases: [] }, "condition").map((item) => item.code)).toContain("node.condition.cases");
+    expect(definition.validate({ ...config, cases: [config.cases[0]!, config.cases[0]!] }, "condition").length).toBeGreaterThan(0);
+  });
+
+  it.each(["ordered", "by-branch"] as const)("聚合 %s 声明与真实结果一致的端口类型", (strategy) => {
+    const config = { ...builtinNodeRegistry.get("merge")!.createDefaultConfig(), strategy };
+    expect(createNodePorts("merge", config).outputs[0]?.dataType).toBe(strategy === "ordered" ? "array" : "object");
+  });
+
   it("注册全部 P0 节点及稳定 executor identity", () => {
     expect(builtinNodeRegistry.list().map((item) => item.type)).toEqual(expect.arrayContaining([
       "start", "end", "llm", "tool", "http", "code", "condition", "template", "variable", "knowledge",

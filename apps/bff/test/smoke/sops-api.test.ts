@@ -2,6 +2,7 @@ import { createServer, type Server } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { builtinNodeRegistry, type AgentVersion, type WorkflowDraft } from "@orbit/workflow-core";
 import { afterEach, describe, expect, it } from "vitest";
 import { createBffHttpServer } from "../../src/server.js";
 import { createTestDraft } from "../unit/sops/test-fixtures.js";
@@ -58,6 +59,80 @@ afterEach(async () => {
 });
 
 describe("SOP API smoke", () => {
+  it("列表批量校验解析已发布 Agent，返回当前 revision 并阻断失效引用", async () => {
+    const baseUrl = await startBff();
+    const profile = await request(baseUrl, "/api/agents", json("POST", {
+      name: "校验 Agent", systemPrompt: "只返回输入文本。", skills: [], skillIds: [],
+    }));
+    expect(profile.status).toBe(201);
+    const agentId = (profile.body.agent as { id: string }).id;
+    const published = await request(baseUrl, `/api/agents/${agentId}/versions`, json("POST", {}));
+    expect(published.status).toBe(201);
+    const version = published.body.version as AgentVersion;
+    const definition = builtinNodeRegistry.get("agent")!;
+    const config = { ...definition.createDefaultConfig(), agentProfileId: agentId, agentVersionId: version.id, outputSchema: version.outputSchema };
+    const source = createTestDraft("api-valid-agent");
+    const draft: WorkflowDraft = {
+      ...source,
+      nodes: [source.nodes[0]!, {
+        kind: "builtin", id: "agent", type: "agent", version: definition.version,
+        label: "Agent", position: { x: 0, y: 80 }, config, ports: definition.createPorts(config),
+      }, source.nodes[1]!],
+      edges: [
+        { id: "start-agent", source: { nodeId: "start", portId: "out" }, target: { nodeId: "agent", portId: "in" } },
+        { id: "agent-end", source: { nodeId: "agent", portId: "result" }, target: { nodeId: "end", portId: "in" } },
+      ],
+    };
+    expect((await request(baseUrl, "/api/sops", json("POST", { draft }))).status).toBe(201);
+    const valid = await request(baseUrl, "/api/sops/validations");
+    expect(valid.status).toBe(200);
+    expect(valid.body.data).toEqual([{ workflowId: draft.id, revision: 0, result: expect.objectContaining({ ok: true }) }]);
+    expect((await request(baseUrl, `/api/sops/${draft.id}/publish`, json("POST", { expectedRevision: 0 }))).status).toBe(201);
+
+    const invalid = { ...draft, nodes: draft.nodes.map((node) => node.type === "agent" ? { ...node, config: { ...config, agentVersionId: "missing" } } : node) };
+    expect((await request(baseUrl, `/api/sops/${draft.id}`, json("PUT", { expectedRevision: 0, draft: invalid }))).status).toBe(200);
+    const changed = await request(baseUrl, "/api/sops/validations");
+    expect(changed.status).toBe(200);
+    expect(changed.body.data).toEqual([{ workflowId: draft.id, revision: 1, result: expect.objectContaining({
+      ok: false, diagnostics: expect.arrayContaining([expect.objectContaining({ code: "agent.version-missing" })]),
+    }) }]);
+    expect((await request(baseUrl, `/api/sops/${draft.id}/publish`, json("POST", { expectedRevision: 1 }))).status).toBe(400);
+  });
+
+  it("默认发布 collect 并行，列表和导入预检一致阻断 fail-fast", async () => {
+    const baseUrl = await startBff();
+    const draft = createTestDraft("api-collect-parallel");
+    const parallel = builtinNodeRegistry.get("parallel")!;
+    const merge = builtinNodeRegistry.get("merge")!;
+    const template = builtinNodeRegistry.get("template")!;
+    const config = parallel.createDefaultConfig();
+    const mergeConfig = { ...merge.createDefaultConfig(), parallelNodeId: "parallel" };
+    const branches = ["a", "b"].map((id) => {
+      const config = { template: id, variables: {} };
+      return { kind: "builtin" as const, id, type: "template" as const, label: id, version: 1, position: { x: 0, y: 0 }, config, ports: template.createPorts(config) };
+    });
+    draft.nodes.splice(1, 0,
+      { kind: "builtin", id: "parallel", type: "parallel", label: "并行", version: 1, position: { x: 0, y: 0 }, config, ports: parallel.createPorts(config) },
+      ...branches,
+      { kind: "builtin", id: "merge", type: "merge", label: "汇总", version: 1, position: { x: 0, y: 0 }, config: mergeConfig, ports: merge.createPorts(mergeConfig) },
+    );
+    draft.edges = [
+      { id: "s-p", source: { nodeId: "start", portId: "out" }, target: { nodeId: "parallel", portId: "in" } },
+      ...branches.flatMap((node, index) => [
+        { id: `p-${node.id}`, source: { nodeId: "parallel", portId: config.branches[index]!.id }, target: { nodeId: node.id, portId: "in" } },
+        { id: `${node.id}-m`, source: { nodeId: node.id, portId: "text" }, target: { nodeId: "merge", portId: "branches" } },
+      ]),
+      { id: "m-e", source: { nodeId: "merge", portId: "result" }, target: { nodeId: "end", portId: "in" } },
+    ];
+    expect((await request(baseUrl, "/api/sops", json("POST", { draft }))).status).toBe(201);
+    expect((await request(baseUrl, `/api/sops/${draft.id}/publish`, json("POST", { expectedRevision: 0 }))).status).toBe(201);
+    config.failurePolicy = "fail-fast";
+    expect((await request(baseUrl, `/api/sops/${draft.id}`, json("PUT", { expectedRevision: 0, draft }))).status).toBe(200);
+    const preview = await request(baseUrl, "/api/sops/import/preview", json("POST", { draft }));
+    expect(preview.body.data).toMatchObject({ publishable: false, diagnostics: expect.arrayContaining([expect.objectContaining({ code: "runtime.capability-disabled", message: expect.stringContaining("parallelFailFast") })]) });
+    expect((await request(baseUrl, `/api/sops/${draft.id}/publish`, json("POST", { expectedRevision: 1 }))).status).toBe(400);
+  });
+
   it("完成草稿、并发、发布、diff、模板和备份生命周期", async () => {
     const baseUrl = await startBff();
     const draft = createTestDraft("api-workflow");

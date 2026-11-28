@@ -205,7 +205,7 @@ function appendStructuredFlow(
     current = current.then(components.get(nodeId)! as never) as AnyWorkflow;
   }
   const routerId = orderedNodeIds[routerIndex]!;
-  const outgoing = graph.edges.filter((edge) => edge.sourceNodeId === routerId);
+  const outgoing = [...graph.edges, ...(graph.exitEdges ?? [])].filter((edge) => edge.sourceNodeId === routerId);
   if (outgoing.length === 0) throw new Error(`路由节点 ${routerId} 没有任何出边。`);
   const remaining = orderedNodeIds.slice(routerIndex + 1);
   const joinId = commonJoin(graph, remaining, outgoing.map((edge) => edge.targetNodeId));

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, Post, Req, Res } from "@nestjs/common";
+import { Body, Controller, Get, Inject, Param, Post, Query, Req, Res } from "@nestjs/common";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { errorPayload, writeJson } from "../http/http-utils.js";
 import { WorkflowRunControlError } from "./workflow-runs.errors.js";
@@ -21,6 +21,11 @@ async function respond(res: ServerResponse, statusCode: number, action: () => Pr
 @Controller("/api/workflow-runs")
 export class WorkflowRunsController {
   constructor(@Inject(WorkflowRunsService) private readonly service: WorkflowRunsService) {}
+
+  @Get()
+  history(@Query("workflowId") workflowId: string | undefined, @Res() res: ServerResponse): Promise<void> {
+    return respond(res, 200, async () => this.service.history(workflowId));
+  }
 
   @Post()
   start(@Body() body: StartWorkflowRunInput, @Res() res: ServerResponse): Promise<void> {

@@ -13,12 +13,13 @@ const baseCapabilities = {
 } satisfies WorkflowRuntimeCapabilities;
 
 describe("WorkflowRuntimeCapabilities stage E compatibility", () => {
-  it("允许旧 Port 缺省 stageE，并允许新 Port 返回固定七项矩阵", () => {
+  it("允许旧 Port 缺省 stageE，并允许新 Port 返回完整矩阵", () => {
     const legacy: WorkflowRuntimeCapabilities = baseCapabilities;
     const stageE: WorkflowRuntimeCapabilities = {
       ...baseCapabilities,
       stageE: {
-        parallelMerge: false,
+        parallelMerge: true,
+        parallelFailFast: false,
         iteration: true,
         boundedLoop: true,
         nestedWorkflow: true,
@@ -30,7 +31,8 @@ describe("WorkflowRuntimeCapabilities stage E compatibility", () => {
 
     expect(legacy.stageE).toBeUndefined();
     expect(stageE.stageE).toEqual({
-      parallelMerge: false,
+      parallelMerge: true,
+      parallelFailFast: false,
       iteration: true,
       boundedLoop: true,
       nestedWorkflow: true,

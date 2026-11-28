@@ -72,9 +72,20 @@ export type CodeNodeConfig = {
 
 /** Condition/Switch 节点配置。 */
 export type ConditionNodeConfig = {
+  /** 新建节点默认使用是/否判断；省略时兼容旧默认形状及自定义规则。 */
+  mode?: "boolean" | "cases";
+  /** 显式绑定表达式变量，可引用上游 Agent 的结构化字段。 */
+  inputBindings?: Record<string, ValueOrVariable>;
   expression: string;
   cases: Array<{ id: string; label: string; expression: string }>;
 };
+
+/** 兼容旧版默认 true/false 节点；自定义分支继续使用首次命中的规则语义。 */
+export function resolveConditionMode(config: ConditionNodeConfig): "boolean" | "cases" {
+  if (config.mode) return config.mode;
+  return config.cases.length === 2 && ["true", "false"].every((id) => config.cases.some((item) => item.id === id && item.expression.trim() === id))
+    ? "boolean" : "cases";
+}
 
 /** Template 节点配置。 */
 export type TemplateNodeConfig = {

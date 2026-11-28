@@ -69,7 +69,7 @@ export type WorkflowRuntimeCapabilities = {
   resume: boolean;
   snapshots: boolean;
   restartRecovery: boolean;
-  /** 旧 Port 实现允许缺省；Mastra Adapter 返回完整七项阶段 E 能力矩阵。 */
+  /** 旧 Port 实现允许缺省；Mastra Adapter 返回完整阶段 E 能力矩阵。 */
   stageE?: WorkflowStageECapabilityRegistry;
 };
 

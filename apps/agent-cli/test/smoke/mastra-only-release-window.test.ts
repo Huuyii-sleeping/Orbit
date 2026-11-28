@@ -33,6 +33,7 @@ afterEach(async () => {
 
 const ENABLED_STAGE_E_CAPABILITIES = {
   parallelMerge: true,
+  parallelFailFast: true,
   iteration: true,
   boundedLoop: true,
   nestedWorkflow: true,
@@ -355,7 +356,8 @@ describe("Mastra-only release window", () => {
     const maxDurationMs = Math.max(...batchDurations);
     console.log(`MASTRA_ONLY_RELEASE_WINDOW runs=30 max_batch_ms=${maxDurationMs.toFixed(1)}`);
     expect(maxDurationMs).toBeLessThan(5_000);
-  });
+  // 总时限覆盖三批执行及事件回放；每批仍须满足原 5 秒性能门槛。
+  }, 25_000);
 
   it("连续三轮并发执行 10 个阶段 E Workflow，并保持查询、SSE 和重连游标稳定", async () => {
     root = await mkdtemp(path.join(tmpdir(), "orbit-mastra-stage-e-release-"));
@@ -434,5 +436,6 @@ describe("Mastra-only release window", () => {
     const maxDurationMs = Math.max(...batchDurations);
     console.log(`MASTRA_STAGE_E_RELEASE_WINDOW runs=30 events=${totalEvents} max_batch_ms=${maxDurationMs.toFixed(1)}`);
     expect(maxDurationMs).toBeLessThan(10_000);
-  });
+  // 包含三批执行、慢消费者和重连回放，不使用默认的单用例 5 秒时限。
+  }, 45_000);
 });

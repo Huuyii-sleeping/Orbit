@@ -86,6 +86,7 @@ export {
 } from "./chat";
 export {
   fetchSopDrafts,
+  fetchSopValidations,
   fetchSopDraft,
   createSopDraftRemote,
   saveSopDraftRemote,
@@ -99,6 +100,7 @@ export {
   exportSopDraft,
   startWorkflowRun,
   fetchWorkflowRun,
+  fetchWorkflowRuns,
   cancelWorkflowRun,
   resumeWorkflowRun,
   createWorkflowRunEventStream,

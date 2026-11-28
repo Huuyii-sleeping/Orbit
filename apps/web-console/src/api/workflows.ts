@@ -4,6 +4,7 @@ import {
   isWorkflowDraft,
   normalizeWorkflowDraft,
   type WorkflowDraft,
+  type WorkflowDraftValidation,
   type WorkflowRunSnapshot,
   type WorkflowRuntimeEvent,
   type WorkflowVersion,
@@ -33,6 +34,13 @@ function workflowDraft(value: unknown): WorkflowDraft {
 export async function fetchSopDrafts(): Promise<WorkflowDraft[]> {
   const response = await requestJson<{ data?: unknown }>("/api/sops");
   return Array.isArray(response.data) ? response.data.map(workflowDraft) : [];
+}
+
+/** 批量读取服务端发布前校验，结果与草稿 revision 绑定。 */
+export async function fetchSopValidations(): Promise<WorkflowDraftValidation[]> {
+  const response = await requestJson<{ data: WorkflowDraftValidation[] }>("/api/sops/validations");
+  if (!Array.isArray(response.data)) throw createAppError(response, { code: "INVALID_RESPONSE" });
+  return response.data;
 }
 
 /** 读取一份服务端 SOP 草稿。 */
@@ -178,6 +186,12 @@ export async function startWorkflowRun(
   return workflowRun(response.data);
 }
 
+/** 读取指定工作流的近期运行索引。 */
+export async function fetchWorkflowRuns(workflowId: string): Promise<WorkflowRunSnapshot[]> {
+  const response = await requestJson<{ data?: unknown[] }>(`/api/workflow-runs?workflowId=${encodeURIComponent(workflowId)}`);
+  return (response.data ?? []).map(workflowRun);
+}
+
 /** 查询运行最新快照。 */
 export async function fetchWorkflowRun(
   runId: string,
@@ -221,6 +235,7 @@ const workflowEventTypes = [
   "node.status",
   "node.log",
   "node.output",
+  "node.input",
   "run.output",
   "run.waiting",
 ];

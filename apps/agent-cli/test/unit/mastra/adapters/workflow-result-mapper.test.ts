@@ -59,6 +59,22 @@ describe("mastra/adapters/workflow-result-mapper", () => {
     });
   });
 
+  it.each([
+    new DOMException("This operation was aborted", "AbortError"),
+    { name: "AbortError", message: "This operation was aborted" },
+    { code: "WORKFLOW_AGENT_CANCELLED", message: "child cancelled" },
+  ])("父流程取消时把取消异常映射为节点 cancelled", (error) => {
+    expect(mapMastraWorkflowResult(record, {
+      status: "canceled", steps: { node: { status: "failed", error, startedAt: 2 } },
+    }, true, 3)).toMatchObject({ status: "cancelled", nodeRuns: { node: { status: "cancelled", finishedAt: 3 } } });
+  });
+
+  it("父取消不掩盖已发生的业务失败", () => {
+    expect(mapMastraWorkflowResult(record, {
+      status: "canceled", steps: { node: { status: "failed", error: { code: "BUSINESS_FAILED", message: "invalid" } } },
+    }, true, 3)).toMatchObject({ status: "cancelled", nodeRuns: { node: { status: "failed", error: { code: "BUSINESS_FAILED" } } } });
+  });
+
   it("将 tripwire 映射为结构化 failed，并过滤快照 request context 中的凭据", () => {
     expect(mapMastraWorkflowResult(record, {
       status: "tripwire",

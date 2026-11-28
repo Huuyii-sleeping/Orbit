@@ -102,6 +102,8 @@ export type WorkflowExecutionTopology = {
 export type WorkflowIRGraph = {
   nodes: WorkflowIRNode[];
   edges: WorkflowIREdge[];
+  /** Parallel 分支离开内部图并接入父 Merge 的边；不参与内部拓扑排序。 */
+  exitEdges?: WorkflowIREdge[];
   topology: WorkflowExecutionTopology;
 };
 

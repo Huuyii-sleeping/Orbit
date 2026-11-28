@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { WorkflowIRNode } from "@orbit/workflow-core";
+import { builtinNodeRegistry, type WorkflowIRNode } from "@orbit/workflow-core";
 import { createBasicWorkflowExecutors } from "../../../../src/workflows/executors/basic.js";
 import { WorkflowVariableContext } from "../../../../src/workflows/context.js";
 import type { WorkflowExecutorContext } from "../../../../src/workflows/executor-registry.js";
@@ -13,6 +13,31 @@ function irNode(type: WorkflowIRNode["type"], config: unknown, ports: WorkflowIR
 }
 
 describe("basic workflow executors", () => {
+  it("显式绑定 value=null 不被连线数据替换", async () => {
+    const config = { ...builtinNodeRegistry.get("condition")!.createDefaultConfig(), expression: "value === null", inputBindings: { value: { kind: "literal" as const, value: null } } };
+    const executor = createBasicWorkflowExecutors().find((item) => item.identity.id === "workflow.condition")!;
+    await expect(executor.execute(executorContext(irNode("condition", config, { inputs: [], outputs: [] }), new WorkflowVariableContext({ inputs: {} }), { in: { value: "from-wire" } }))).resolves.toMatchObject({ selectedPortIds: ["true"], outputs: { value: true } });
+  });
+
+  it.each([true, false])("默认条件根据主表达式选择 %s 分支，而不是总选第一条", async (approved) => {
+    const config = builtinNodeRegistry.get("condition")!.createDefaultConfig();
+    config.expression = "value.approved === true";
+    const node = irNode("condition", config, { inputs: [], outputs: [] });
+    const executor = createBasicWorkflowExecutors().find((item) => item.identity.id === "workflow.condition")!;
+    await expect(executor.execute(executorContext(node, new WorkflowVariableContext({ inputs: {} }), { in: { approved } }))).resolves.toMatchObject({ selectedPortIds: [String(approved)] });
+  });
+
+  it("旧默认条件修正 false 路由，旧自定义规则和兜底保持顺序语义", async () => {
+    const config = builtinNodeRegistry.get("condition")!.createDefaultConfig();
+    delete config.mode;
+    config.expression = "value > 10";
+    const executor = createBasicWorkflowExecutors().find((item) => item.identity.id === "workflow.condition")!;
+    const variables = new WorkflowVariableContext({ inputs: {} });
+    await expect(executor.execute(executorContext(irNode("condition", config, { inputs: [], outputs: [] }), variables, { in: 0 }))).resolves.toMatchObject({ selectedPortIds: ["false"] });
+    config.cases = [{ id: "high", label: "高", expression: "value > 10" }, { id: "other", label: "其他", expression: "true" }];
+    await expect(executor.execute(executorContext(irNode("condition", config, { inputs: [], outputs: [] }), variables, { in: 0 }))).resolves.toMatchObject({ selectedPortIds: ["other"] });
+  });
+
   it("执行 Start、Template、Variable、Condition 和 End 节点", async () => {
     const executors = new Map(createBasicWorkflowExecutors().map((item) => [item.identity.id, item]));
     const variables = new WorkflowVariableContext({ inputs: { name: "Orbit", score: 9 } });

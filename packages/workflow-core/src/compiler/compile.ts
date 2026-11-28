@@ -207,7 +207,7 @@ function branchSlice(
   edges: WorkflowDraft["edges"],
   entryNodeId: string,
   mergeNodeId: string,
-): { nodes: WorkflowNode[]; edges: WorkflowDraft["edges"] } {
+): { nodes: WorkflowNode[]; edges: WorkflowDraft["edges"]; exitEdges: WorkflowDraft["edges"] } {
   const selected = new Set<string>();
   const queue = [entryNodeId];
   while (queue.length > 0) {
@@ -219,6 +219,7 @@ function branchSlice(
   return {
     nodes: nodes.filter((node) => selected.has(node.id)),
     edges: edges.filter((edge) => selected.has(edge.source.nodeId) && selected.has(edge.target.nodeId)),
+    exitEdges: edges.filter((edge) => selected.has(edge.source.nodeId) && edge.target.nodeId === mergeNodeId),
   };
 }
 
@@ -258,7 +259,7 @@ function compileIRNode(
           label: branch.label,
           order,
           entryNodeId: outgoing.target.nodeId,
-          graph: compileGraph(slice.nodes, slice.edges, options),
+          graph: { ...compileGraph(slice.nodes, slice.edges, options), exitEdges: compileEdges(slice.exitEdges) },
         };
       });
       return {

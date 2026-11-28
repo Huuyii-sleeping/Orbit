@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
-import { Pencil, Plus, Trash2, Workflow } from "lucide-react";
+import { Pencil, Plus, RefreshCw, Trash2, Workflow } from "lucide-react";
 import type { SopDraft, SopNodeType } from "../lib/sop-types";
 import { SOP_TYPE_META } from "../lib/sop-catalog";
-import { validateSop } from "../lib/sop-validate";
+import type { WorkflowDraftValidation } from "@orbit/workflow-core";
 
 function timeLabel(value: number): string {
   if (!value) return "未知";
@@ -15,12 +15,20 @@ function nodeTypeCount(draft: SopDraft, ...types: SopNodeType[]): number {
 
 export function SopList({
   drafts,
+  validations = [],
+  validationState = "loading",
+  validationMessage = "",
+  onRefreshValidation,
   query,
   onEdit,
   onNew,
   onDelete,
 }: {
   drafts: SopDraft[];
+  validations?: WorkflowDraftValidation[];
+  validationState?: "loading" | "ready" | "error";
+  validationMessage?: string;
+  onRefreshValidation?: () => void;
   query: string;
   onEdit: (draft: SopDraft) => void;
   onNew: () => void;
@@ -74,11 +82,13 @@ export function SopList({
             </div>
           </div>
           <div style={{ flex: 1 }} />
+          {onRefreshValidation ? <button type="button" className="btn btn-ghost btn-sm" aria-label="刷新流程校验" onClick={onRefreshValidation} disabled={validationState === "loading"}><RefreshCw aria-hidden="true" />刷新校验</button> : null}
           <button type="button" className="btn btn-primary btn-sm" onClick={onNew}>
             <Plus aria-hidden="true" /> 新建流程
           </button>
         </div>
 
+        {validationState === "error" ? <div className="sop-list-status" role="alert">流程校验失败：{validationMessage || "请重试。"}</div> : null}
         <div className="skill-grid">
           {filtered.length === 0 ? (
             <div className="skill-empty">
@@ -86,7 +96,9 @@ export function SopList({
             </div>
           ) : (
             filtered.map((draft) => {
-              const validation = validateSop(draft);
+              const validation = validationState === "ready" ? validations.find((item) => item.workflowId === draft.id && item.revision === draft.revision)?.result : undefined;
+              const label = validationState === "error" ? "校验失败" : validationState === "loading" ? "校验中" : !validation ? "待校验" : validation.ok ? "校验通过" : "待完善";
+              const statusTitle = validation ? validation.ok ? "发布前校验通过，模型和工具的实际可用性请通过试跑确认。" : validation.errors.join("；") : validationMessage || "正在读取当前草稿的服务端校验。";
               return (
                 <article key={draft.id} className="skill">
                   <div className="skill-top">
@@ -101,11 +113,7 @@ export function SopList({
                       <div className="skill-ver">{draft.nodes.length} 个节点 · {draft.edges.length} 条连线</div>
                     </div>
                     <span style={{ marginLeft: "auto" }}>
-                      {validation.ok ? (
-                        <span className="pill green"><span className="d" />可运行</span>
-                      ) : (
-                        <span className="pill amber"><span className="d" />待完善</span>
-                      )}
+                      <span className={`pill ${validation?.ok ? "green" : "amber"}`} title={statusTitle}><span className="d" />{label}</span>
                     </span>
                   </div>
 

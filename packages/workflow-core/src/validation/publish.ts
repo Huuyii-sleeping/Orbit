@@ -4,7 +4,7 @@ import type { WorkflowDiagnostic } from "../contracts/diagnostics.js";
 import type { WorkflowReferenceResolvers } from "../contracts/references.js";
 import type { WorkflowDraft, WorkflowVersion } from "../contracts/workflow.js";
 import {
-  workflowStageECapabilitiesForNodeType,
+  workflowStageECapabilitiesForNode,
   type WorkflowStageECapabilityRegistry,
 } from "../contracts/runtime.js";
 import { findCycle, findReachableNodeIds } from "../graph/graph.js";
@@ -19,6 +19,13 @@ export type WorkflowValidationResult = {
   errors: string[];
   warnings: string[];
   diagnostics: WorkflowDiagnostic[];
+};
+
+/** 列表校验与草稿 revision 绑定，避免用旧结果标记已更新的流程。 */
+export type WorkflowDraftValidation = {
+  workflowId: string;
+  revision: number;
+  result: WorkflowValidationResult;
 };
 
 /** 发布校验所需的资源预算和产品引用解析器。 */
@@ -39,7 +46,7 @@ function validateStageECapabilities(
   containerId?: string,
 ): void {
   if (!options.stageECapabilities) return;
-  for (const capability of workflowStageECapabilitiesForNodeType(node.type)) {
+  for (const capability of workflowStageECapabilitiesForNode(node)) {
     if (options.stageECapabilities[capability] === true) continue;
     diagnostics.push(diagnostic(
       "runtime.capability-disabled",

@@ -113,7 +113,13 @@ function nodeStatus(
 ): WorkflowNodeRunSnapshot["status"] {
   if (frame?.skippedNodeIds.includes(node.id)) return "skipped";
   const step = nativeStepForNode(node, result);
-  if (step?.status === "failed") return "failed";
+  if (step?.status === "failed") {
+    // Agent executor 用错误结束原生 step，但取消应保留产品 cancelled 语义。
+    const error = step.error;
+    const aborted = error && typeof error === "object" && "name" in error && error.name === "AbortError";
+    if (status === "cancelled" && (aborted || runtimeError(error).code === "WORKFLOW_AGENT_CANCELLED")) return "cancelled";
+    return "failed";
+  }
   if (step?.status === "suspended" || step?.status === "waiting" || step?.status === "paused") return "waiting";
   if (step?.status === "running") return "running";
   if (step?.status === "skipped") return "skipped";
@@ -148,7 +154,7 @@ export function mapMastraWorkflowResult(
       status: statusForNode,
       attempt: statusForNode === "pending" || statusForNode === "skipped" ? 0 : 1,
       startedAt: step?.startedAt,
-      finishedAt: step?.endedAt ?? (statusForNode === "succeeded" || statusForNode === "failed" ? now : undefined),
+      finishedAt: step?.endedAt ?? (statusForNode === "succeeded" || statusForNode === "failed" || statusForNode === "cancelled" ? now : undefined),
       durationMs: step?.startedAt && (step.endedAt ?? now) ? (step.endedAt ?? now) - step.startedAt : undefined,
       output: frame?.nodeOutputs[node.id],
       error,

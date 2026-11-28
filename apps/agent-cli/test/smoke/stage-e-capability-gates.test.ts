@@ -34,7 +34,8 @@ describe("PRD-115 stage E capability gates", () => {
 
   it("opens only the independently verified production capabilities", () => {
     expect(DEFAULT_WORKFLOW_STAGE_E_CAPABILITIES).toEqual({
-      parallelMerge: false,
+      parallelMerge: true,
+      parallelFailFast: false,
       iteration: true,
       boundedLoop: true,
       nestedWorkflow: true,

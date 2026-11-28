@@ -12,6 +12,7 @@ const roots: string[] = [];
 const seen: Array<{ method: string; path: string; body: Record<string, unknown>; lastEventId?: string }> = [];
 const ENABLED_STAGE_E_CAPABILITIES = {
   parallelMerge: true,
+  parallelFailFast: true,
   iteration: true,
   boundedLoop: true,
   nestedWorkflow: true,
@@ -188,6 +189,10 @@ describe("workflow-runs API smoke", () => {
     const productionRun = (await productionResponse.json() as { data: { id: string; versionId: string; contentHash: string } }).data;
     expect(productionRun).toMatchObject({ versionId: version.id });
     expect(productionRun.contentHash).toBeTruthy();
+    const history = await request(baseUrl, `/api/workflow-runs?workflowId=${draft.id}`);
+    expect(history.status).toBe(200);
+    expect(await history.json()).toMatchObject({ data: expect.arrayContaining([{ ...productionRun }]) });
+    expect((await request(baseUrl, "/api/workflow-runs")).status).toBe(400);
 
     const queried = await request(baseUrl, `/api/workflow-runs/${productionRun.id}`);
     expect(queried.status).toBe(200);

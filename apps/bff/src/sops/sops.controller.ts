@@ -58,6 +58,12 @@ export class SopsController {
     return respond(res, 201, () => this.service.importDraft(body?.draft ?? body));
   }
 
+  /** 批量返回各草稿的发布前校验及对应 revision。 */
+  @Get("validations")
+  validations(@Res() res: ServerResponse): Promise<void> {
+    return respond(res, 200, () => this.service.listDraftValidations());
+  }
+
   @Get()
   list(@Res() res: ServerResponse): Promise<void> {
     return respond(res, 200, () => this.service.listDrafts());

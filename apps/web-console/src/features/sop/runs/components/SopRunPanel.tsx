@@ -76,6 +76,7 @@ function eventSummary(event: WorkflowRuntimeEvent): string {
   if (event.type === "node.status") return `${event.nodeId} · ${statusLabel[event.status] ?? event.status} · attempt ${event.attempt}`;
   if (event.type === "node.log") return `${event.nodeId} · ${event.message}`;
   if (event.type === "node.output") return `${event.nodeId} · ${event.delta ? `增量 ${event.delta}` : "输出已更新"}`;
+  if (event.type === "node.input") return `${event.nodeId} · 业务输入已解析`;
   if (event.type === "run.output") return "工作流输出已生成";
   return `${event.nodeId} · ${event.reason}`;
 }
@@ -106,6 +107,8 @@ export function SopRunPanel(props: {
   run: WorkflowRunSnapshot | null;
   events: WorkflowRuntimeEvent[];
   versions: SopVersionSummary[];
+  history: WorkflowRunSnapshot[];
+  onSelectHistory: (id: string) => void;
   message: string;
   decisionPending: boolean;
   onStart: (input: { inputs: Record<string, unknown>; nodeInputs: Record<string, unknown>; targetNodeId?: string; versionId?: string }) => void;
@@ -119,6 +122,7 @@ export function SopRunPanel(props: {
   const [nodeInputs, setNodeInputs] = useState<Record<string, string>>({});
   const [versionId, setVersionId] = useState("");
   const [localError, setLocalError] = useState("");
+  const [traceSelection, setTraceSelection] = useState("");
 
   useEffect(() => {
     setInputs({});
@@ -127,10 +131,18 @@ export function SopRunPanel(props: {
     setVersionId(props.versions[0]?.id ?? "");
   }, [props.mode, props.selectedNode?.id, props.versions]);
 
-  const traceNodeId = props.selectedNode?.id
+  useEffect(() => {
+    setTraceSelection("");
+    if (props.run?.versionId) setVersionId(props.run.versionId);
+  }, [props.run?.id]);
+
+  const requestedNodeId = traceSelection || props.selectedNode?.id;
+  const traceNodeId = (requestedNodeId && props.run?.nodeRuns[requestedNodeId] ? requestedNodeId : undefined)
     ?? Object.values(props.run?.nodeRuns ?? {}).find((node) => node.status === "failed" || node.status === "running" || node.status === "waiting")?.nodeId
     ?? Object.keys(props.run?.nodeRuns ?? {})[0];
   const trace = traceNodeId ? props.run?.nodeRuns[traceNodeId] : undefined;
+  const failedResponse = trace?.status === "failed" ? props.events.flatMap((event) => event.type === "node.output" && event.nodeId === traceNodeId && event.delta ? [event.delta] : []).join("") : "";
+  const child = Object.values(props.run?.childRuns ?? {}).find((item) => item.parentNodeId === traceNodeId && item.agentVersion);
   const canStart = (props.phase === "idle" || props.phase === "terminal" || props.phase === "error")
     && (props.mode !== "production" || Boolean(versionId))
     && (props.mode !== "node-test" || Boolean(props.selectedNode));
@@ -170,6 +182,10 @@ export function SopRunPanel(props: {
       <div className="sop-run-grid">
         <div className="sop-run-inputs">
           <div className="sop-run-section-title"><Braces aria-hidden="true" /><span>运行输入</span></div>
+          <label className="sop-run-field"><span>最近运行</span><select aria-label="最近运行" value={props.run?.id ?? ""} disabled={props.phase === "running" || props.phase === "starting"} onChange={(event) => { if (event.target.value) props.onSelectHistory(event.target.value); }}>
+            <option value="">选择历史记录…</option>
+            {props.history.map((item) => <option key={item.id} value={item.id}>{new Date(item.createdAt).toLocaleString("zh-CN")} · {statusLabel[item.status]} · {item.id.slice(0, 8)}</option>)}
+          </select></label>
           {props.mode === "production" ? (
             <label className="sop-run-field"><span>发布版本<b>*</b><code>immutable</code></span><select value={versionId} onChange={(event) => setVersionId(event.target.value)}>
               <option value="">选择版本</option>
@@ -206,13 +222,17 @@ export function SopRunPanel(props: {
 
         <div className="sop-run-trace">
           <div className="sop-run-section-title"><FlaskConical aria-hidden="true" /><span>节点 Trace</span></div>
+          {props.run ? <label className="sop-run-field"><span>查看节点</span><select aria-label="查看运行节点" value={traceNodeId ?? ""} onChange={(event) => setTraceSelection(event.target.value)}>{Object.values(props.run.nodeRuns).map((item) => <option key={item.nodeId} value={item.nodeId}>{props.draft.nodes.find((node) => node.id === item.nodeId)?.label ?? item.nodeId} · {statusLabel[item.status]}</option>)}</select></label> : null}
           {!trace ? <div className="sop-run-empty">选择画布节点可查看本次输入、输出、日志、耗时与错误。</div> : (
             <>
               <div className="sop-run-trace-title"><strong>{trace.nodeId}</strong><span className={trace.status}>{statusLabel[trace.status] ?? trace.status}</span></div>
               <div className="sop-run-trace-meta"><span>attempt {trace.attempt}</span><span>{trace.durationMs === undefined ? "耗时 —" : `${trace.durationMs} ms`}</span></div>
+              {child?.agentVersion ? <label>Agent 固定版本<pre>{json(child.agentVersion)}</pre></label> : null}
               <label>输入<pre>{json(trace.input)}</pre></label>
               <label>输出<pre>{json(trace.output)}</pre></label>
-              {trace.error ? <div className="sop-run-error"><Ban aria-hidden="true" /><div><strong>{createAppError(trace.error).title}</strong><span>{getErrorMessage(trace.error)}</span><code>node {trace.error.nodeId ?? trace.nodeId} · attempt {trace.error.attempt ?? trace.attempt}</code></div></div> : null}
+              {failedResponse ? <details><summary>模型原始响应</summary><pre>{failedResponse}</pre></details> : null}
+              {props.events.filter((event) => event.type === "node.log" && event.nodeId === trace.nodeId).map((event) => event.type === "node.log" ? <pre key={event.id}>{event.message}</pre> : null)}
+              {trace.error ? <div className="sop-run-error"><Ban aria-hidden="true" /><div><strong>{createAppError(trace.error).title}</strong><span>{getErrorMessage(trace.error)}</span><code>{trace.error.code} · node {trace.error.nodeId ?? trace.nodeId} · attempt {trace.error.attempt ?? trace.attempt}</code>{trace.error.details ? <details><summary>字段与运行诊断</summary><pre>{json(trace.error.details)}</pre></details> : null}</div></div> : null}
             </>
           )}
         </div>

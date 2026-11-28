@@ -6,9 +6,10 @@ import { describe, expect, it } from "vitest";
 import { resolveWorkflowStageECapabilities } from "../../../src/sops/workflow-stage-e-capabilities.js";
 
 describe("resolveWorkflowStageECapabilities", () => {
-  it("默认开放六项已验证能力，并保持 Parallel/Merge 关闭", () => {
+  it("默认开放 collect 并行，保持 fail-fast 关闭", () => {
     expect(resolveWorkflowStageECapabilities()).toEqual({
-      parallelMerge: false,
+      parallelMerge: true,
+      parallelFailFast: false,
       iteration: true,
       boundedLoop: true,
       nestedWorkflow: true,
@@ -26,7 +27,8 @@ describe("resolveWorkflowStageECapabilities", () => {
     } satisfies Partial<WorkflowStageECapabilityRegistry>);
 
     expect(resolved).toMatchObject({
-      parallelMerge: false,
+      parallelMerge: true,
+      parallelFailFast: false,
       iteration: false,
       boundedLoop: true,
       humanApproval: false,

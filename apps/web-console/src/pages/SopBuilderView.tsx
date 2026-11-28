@@ -15,6 +15,7 @@ import {
   saveSopDraftRemote,
   type SopVersionSummary,
 } from "../api/index";
+import { useSopListValidation } from "../features/sop/lib/use-sop-list-validation";
 import { SopList } from "../features/sop/components/SopList";
 import { SopCanvas } from "../features/sop/components/SopCanvas";
 import { clearSopRecovery, readSopRecovery, writeSopRecovery } from "../features/sop/lib/sop-recovery-cache";
@@ -51,6 +52,7 @@ export function SopBuilderView({ active, query, theme, onThemeToggle, onDraftCou
   const [lifecycleMessage, setLifecycleMessage] = useState("");
   const [releaseNotes, setReleaseNotes] = useState("");
   const [versions, setVersions] = useState<SopVersionSummary[]>([]);
+  const listValidation = useSopListValidation(active && mode === "list" && loadState === "ready", drafts);
   const editingRef = useRef<SopDraft | null>(null);
   const autoSaveInFlightRef = useRef(false);
   const pendingAutoSaveRef = useRef<SopDraft | null>(null);
@@ -398,7 +400,7 @@ export function SopBuilderView({ active, query, theme, onThemeToggle, onDraftCou
     <section className={`view-pad ${active ? "" : "view-hide"}`} data-view="builder">
       {loadState === "loading" ? <div className="sop-list-status">正在加载服务端 SOP 草稿…</div> : null}
       {message ? loadState === "error" ? <ErrorNotice message={message} onRetry={() => void loadDrafts()} /> : <div className="sop-list-status">{message}</div> : null}
-      <SopList drafts={drafts} query={query} onEdit={(draft) => { void handleEdit(draft); }} onNew={() => { void handleNew(); }} onDelete={(id) => { void handleDelete(id); }} />
+      <SopList validations={listValidation.items} validationState={listValidation.state} validationMessage={listValidation.message} onRefreshValidation={listValidation.refresh} drafts={drafts} query={query} onEdit={(draft) => { void handleEdit(draft); }} onNew={() => { void handleNew(); }} onDelete={(id) => { void handleDelete(id); }} />
     </section>
   );
 }

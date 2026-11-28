@@ -46,6 +46,17 @@ export type WorkflowChildRunSnapshot = WorkflowExecutionEventIdentity & {
   status: WorkflowNodeRunStatus;
   output?: Record<string, unknown>;
   error?: WorkflowRuntimeError;
+  /** 本次子 Agent 使用的不可变版本摘要，不包含凭据。 */
+  agentVersion?: WorkflowAgentVersionIdentity;
+};
+
+/** Agent 节点追溯所需的固定配置身份。 */
+export type WorkflowAgentVersionIdentity = {
+  id: string;
+  agentProfileId: string;
+  version: number;
+  contentHash: string;
+  modelId?: string;
 };
 
 /** 当前 waiting 原因及可选审批元数据。 */
@@ -58,6 +69,7 @@ export type WorkflowRunWaitingSnapshot = {
 /** 阶段 E 生产能力的稳定标识；它们是功能门禁，不是 Runtime backend selector。 */
 export const WORKFLOW_STAGE_E_CAPABILITY_KEYS = [
   "parallelMerge",
+  "parallelFailFast",
   "iteration",
   "boundedLoop",
   "nestedWorkflow",
@@ -71,9 +83,10 @@ export type WorkflowStageECapability = typeof WORKFLOW_STAGE_E_CAPABILITY_KEYS[n
 /** 阶段 E 单项生产能力矩阵。 */
 export type WorkflowStageECapabilityRegistry = Readonly<Record<WorkflowStageECapability, boolean>>;
 
-/** 已通过独立门槛的生产默认矩阵；Parallel/Merge 因活动 sibling 取消缺口保持关闭。 */
+/** collect 并行已开放；fail-fast 因活动 sibling 取消缺口独立关闭。 */
 export const DEFAULT_WORKFLOW_STAGE_E_CAPABILITIES: WorkflowStageECapabilityRegistry = Object.freeze({
-  parallelMerge: false,
+  parallelMerge: true,
+  parallelFailFast: false,
   iteration: true,
   boundedLoop: true,
   nestedWorkflow: true,
@@ -82,7 +95,7 @@ export const DEFAULT_WORKFLOW_STAGE_E_CAPABILITIES: WorkflowStageECapabilityRegi
   restartResume: true,
 });
 
-/** 将局部配置补全为稳定的七项能力矩阵。 */
+/** 将局部配置补全为完整的能力矩阵。 */
 export function normalizeWorkflowStageECapabilities(
   value: Partial<WorkflowStageECapabilityRegistry> = {},
 ): WorkflowStageECapabilityRegistry {
@@ -100,12 +113,20 @@ export function workflowStageECapabilitiesForNodeType(type: string): readonly Wo
   return [];
 }
 
+/** 按节点配置补充策略门禁，避免将 collect 与 fail-fast 并行混为一种能力。 */
+export function workflowStageECapabilitiesForNode(node: WorkflowNode): readonly WorkflowStageECapability[] {
+  if (node.kind === "builtin" && node.type === "parallel" && node.config.failurePolicy === "fail-fast") {
+    return ["parallelMerge", "parallelFailFast"];
+  }
+  return workflowStageECapabilitiesForNodeType(node.type);
+}
+
 /** 递归收集顶层与容器子图所需能力，并保持固定 key 顺序。 */
 export function requiredWorkflowStageECapabilities(nodes: readonly WorkflowNode[]): WorkflowStageECapability[] {
   const required = new Set<WorkflowStageECapability>();
   const visit = (current: readonly WorkflowNode[]): void => {
     for (const node of current) {
-      for (const capability of workflowStageECapabilitiesForNodeType(node.type)) required.add(capability);
+      for (const capability of workflowStageECapabilitiesForNode(node)) required.add(capability);
       if (node.kind === "builtin" && (node.type === "iteration" || node.type === "loop")) visit(node.config.body.nodes);
     }
   };
@@ -176,6 +197,7 @@ export type WorkflowRuntimeEvent =
   | (RuntimeEventBase & WorkflowExecutionEventIdentity & { type: "node.status"; nodeId: string; status: WorkflowNodeRunStatus; attempt: number; error?: WorkflowRuntimeError })
   | (RuntimeEventBase & WorkflowExecutionEventIdentity & { type: "node.log"; nodeId: string; level: "debug" | "info" | "warning" | "error"; message: string })
   | (RuntimeEventBase & WorkflowExecutionEventIdentity & { type: "node.output"; nodeId: string; output: Record<string, unknown>; delta?: string })
+  | (RuntimeEventBase & WorkflowExecutionEventIdentity & { type: "node.input"; nodeId: string; input: Record<string, unknown>; agentVersion?: WorkflowAgentVersionIdentity })
   | (RuntimeEventBase & { type: "run.output"; output: Record<string, unknown> })
   | (RuntimeEventBase & { type: "run.waiting"; nodeId: string; reason: string; waiting?: WorkflowWaitingMetadata });
 
@@ -224,15 +246,35 @@ export function applyWorkflowRuntimeEventToSnapshot(
     };
   }
   if (event.type === "node.log") return run;
+  if (event.type === "node.input") {
+    const current = run.nodeRuns[event.nodeId] ?? { nodeId: event.nodeId, status: "pending" as const, attempt: 0 };
+    const key = event.instanceId ? workflowNodeInstanceKey(event.nodeId, event.instanceId) : undefined;
+    return {
+      ...run,
+      nodeRuns: { ...run.nodeRuns, [event.nodeId]: { ...current, input: event.input } },
+      ...(key ? { nodeInstances: { ...run.nodeInstances, [key]: { ...current, ...run.nodeInstances?.[key], instanceId: event.instanceId!, input: event.input } } } : {}),
+      ...(event.childRunId ? { childRuns: { ...run.childRuns, [event.childRunId]: {
+        childRunId: event.childRunId, parentNodeId: event.nodeId, status: current.status,
+        ...run.childRuns?.[event.childRunId], agentVersion: event.agentVersion,
+      } } } : {}),
+    };
+  }
   const current = run.nodeRuns[event.nodeId] ?? { nodeId: event.nodeId, status: "pending" as const, attempt: 0 };
-  const nodeRuns = event.type === "node.status"
-    ? {
+  const previousInstance = event.instanceId ? run.nodeInstances?.[workflowNodeInstanceKey(event.nodeId, event.instanceId)] : undefined;
+  // 同一实例、同一次循环的旧尝试不能回退最新结果；其他实例仍独立推进。
+  const sameIteration = !event.instanceId || previousInstance?.iterationIndex === event.iterationIndex;
+  const previousAttempt = event.instanceId ? previousInstance?.attempt ?? 0 : current.attempt;
+  const staleAttempt = event.type === "node.status" && sameIteration && event.attempt < previousAttempt;
+  // foreach 的单分支进度属于实例，不能覆盖整个容器的状态或聚合输出。
+  const containerProgress = Boolean(event.instanceId && event.containerId === event.nodeId);
+  const nodeRuns = containerProgress ? run.nodeRuns : event.type === "node.status"
+    ? staleAttempt ? run.nodeRuns : {
         ...run.nodeRuns,
         [event.nodeId]: {
           ...current,
           status: event.status,
           attempt: event.attempt,
-          error: event.error ?? current.error,
+          error: event.status === "succeeded" || event.attempt > current.attempt ? event.error : event.error ?? current.error,
           startedAt: event.status === "running" ? current.startedAt ?? event.at : current.startedAt,
           finishedAt: isTerminalWorkflowNodeStatus(event.status) ? event.at : current.finishedAt,
           durationMs: isTerminalWorkflowNodeStatus(event.status) && current.startedAt !== undefined
@@ -256,7 +298,8 @@ export function applyWorkflowRuntimeEventToSnapshot(
     nodeInstances = {
       ...(nodeInstances ?? {}),
       [key]: event.type === "node.status"
-        ? {
+        ? staleAttempt ? instance
+        : {
             ...instance,
             containerId: event.containerId,
             iterationIndex: event.iterationIndex,
@@ -264,7 +307,7 @@ export function applyWorkflowRuntimeEventToSnapshot(
             childRunId: event.childRunId,
             status: event.status,
             attempt: event.attempt,
-            error: event.error ?? instance.error,
+            error: event.status === "succeeded" || event.attempt > instance.attempt ? event.error : event.error ?? instance.error,
             startedAt: event.status === "running" ? instance.startedAt ?? event.at : instance.startedAt,
             finishedAt: isTerminalWorkflowNodeStatus(event.status) ? event.at : instance.finishedAt,
           }
@@ -295,7 +338,7 @@ export function applyWorkflowRuntimeEventToSnapshot(
             iterationIndex: event.iterationIndex,
             executionPath: event.executionPath,
             status: event.status,
-            error: event.error ?? child.error,
+            error: event.status === "succeeded" ? event.error : event.error ?? child.error,
           }
         : {
             ...child,

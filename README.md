@@ -155,8 +155,10 @@ MCP 客户端与服务端统一使用 `@mastra/mcp`，握手、工具 schema 转
 - Agent 草稿可编辑，发布版本不可变；生产 SOP 和 Agent 节点绑定固定版本。
 - Workflow 用于构成 Agent 能力；Human Approval 是单次 run 的暂停与恢复，不建立全局审批系统。
 - Mastra snapshot 是执行状态的权威来源；BFF 仅保存必要的运行投影。
-- 当前开放 Iteration、Loop、Subworkflow、Agent、Human Approval 和重启恢复。
-- `parallelMerge` 暂时关闭：当前 Mastra 版本无法满足活动 sibling 的 fail-fast 取消语义，含该能力的草稿不能发布或生产运行。
+- 当前开放条件分支、collect 模式 Parallel/Merge、Iteration、Loop、Subworkflow、Agent、Human Approval 和重启恢复。
+- 并行节点默认等待全部分支并收集结果，最大并发受配置及平台上限 10 约束。聚合结果包含各分支的 `status` 与 `output/error`；部分分支失败后流程仍可继续，由下游条件决定补偿或汇总。按声明顺序聚合返回数组，按分支 ID 聚合返回对象。
+- `parallelFailFast` 独立关闭：当前 Mastra 版本无法满足活动 sibling 的 fail-fast 取消语义。旧草稿若使用该策略，需要明确改成 collect 后再发布或试跑；父流程主动取消仍会取消活动分支。
+- 条件节点可配置变量引用，默认由主表达式选择是/否；多路规则按顺序首次命中，末条可用 `true` 兜底，无命中明确失败。旧默认 true/false 形状修正为跟随主表达式，旧自定义分支保留规则语义。未选路径不会调用 Agent；汇合后需要统一数据时，可用变量节点接收实际活动路径的输入。
 - Runtime 只有 Mastra，不能通过自建 fallback 引入第二套执行引擎。
 
 主要 BFF API：`/api/agents`、`/api/agent-versions`、`/api/sessions`、`/api/skills`、`/api/sops`、`/api/workflow-runs`。运行控制支持查询、SSE 事件、取消和按 run 恢复。

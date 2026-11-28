@@ -108,6 +108,10 @@ export class MastraWorkflowAgentNodeExecutor implements WorkflowNodeExecutor {
     const inputs = Object.fromEntries(await Promise.all(Object.entries(config.inputBindings).map(async ([key, value]) => (
       [key, await context.variables.resolveValue(value)]
     ))));
+    context.emitInput?.(inputs, childIdentity, {
+      id: version.id, agentProfileId: version.agentProfileId, version: version.version,
+      contentHash: version.contentHash, modelId: version.modelId,
+    });
     const command: StreamAgentCommand = {
       runId: childRunId,
       agentId: version.agentProfileId,

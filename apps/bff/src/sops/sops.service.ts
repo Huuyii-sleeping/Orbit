@@ -8,6 +8,7 @@ import {
   stableSerialize,
   validateWorkflowDraft,
   type WorkflowDraft,
+  type WorkflowDraftValidation,
   type WorkflowStageECapabilityRegistry,
   type WorkflowVersion,
   type AgentVersionResolver,
@@ -68,6 +69,25 @@ export class SopsService {
     return this.repository.listDrafts();
   }
 
+  /** 批量返回与发布相同的校验结果，包含产品版本解析和 Runtime 能力门禁。 */
+  listDraftValidations(): WorkflowDraftValidation[] {
+    return this.repository.listDrafts().map((draft) => ({
+      workflowId: draft.id,
+      revision: draft.revision,
+      result: this.validateDraft(draft),
+    }));
+  }
+
+  private validateDraft(draft: WorkflowDraft) {
+    return validateWorkflowDraft(draft, {
+      agentVersions: this.agentVersions,
+      workflowVersions: {
+        resolvePublishedVersion: (workflowId, versionId) => this.repository.getVersion(workflowId, versionId) ?? undefined,
+      },
+      stageECapabilities: this.stageECapabilities,
+    });
+  }
+
   getDraft(id: string): WorkflowDraft {
     const draft = this.repository.getDraft(id);
     if (!draft) throw new SopNotFoundError("草稿", id);
@@ -94,13 +114,7 @@ export class SopsService {
   async publish(id: string, input: PublishSopInput): Promise<WorkflowVersion> {
     const draft = this.getDraft(id);
     if (draft.revision !== input.expectedRevision) throw new SopRevisionConflictError(draft);
-    const validation = validateWorkflowDraft(draft, {
-      agentVersions: this.agentVersions,
-      workflowVersions: {
-        resolvePublishedVersion: (workflowId, versionId) => this.repository.getVersion(workflowId, versionId) ?? undefined,
-      },
-      stageECapabilities: this.stageECapabilities,
-    });
+    const validation = this.validateDraft(draft);
     if (!validation.ok) throw new SopValidationError("发布前校验未通过。", { diagnostics: validation.diagnostics });
     const contentHash = await createContentHash(normalizeWorkflowContent(draft));
     return this.repository.publishVersion({
@@ -164,10 +178,7 @@ export class SopsService {
 
   previewImport(value: unknown): SopImportPreview {
     const parsed = this.parseImport(value);
-    const validation = validateWorkflowDraft(parsed.draft, {
-      agentVersions: this.agentVersions,
-      stageECapabilities: this.stageECapabilities,
-    });
+    const validation = this.validateDraft(parsed.draft);
     return {
       draft: parsed.draft,
       diagnostics: validation.diagnostics,

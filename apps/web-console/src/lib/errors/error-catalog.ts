@@ -123,6 +123,10 @@ export const domainErrors: Record<
   string,
   { kind: AppErrorKind; message: string }
 > = {
+  WORKFLOW_AGENT_OUTPUT_SCHEMA_INVALID: {
+    kind: "validation",
+    message: "Agent 的结果不符合固定版本的输出格式。请检查该 Agent 的职责与输出配置，发布修正版后重新绑定；下游节点已跳过。",
+  },
   AGENT_UPSTREAM_UNAVAILABLE: {
     kind: "unavailable",
     message: "Agent 运行服务尚未连接，请启动服务后重试。",

@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
-import type { AvailableVariable, VariableRef } from "@orbit/workflow-core";
+import { stableSerialize, type AvailableVariable, type VariableRef } from "@orbit/workflow-core";
 
 /** 支持搜索、类型和作用域分组的变量选择器。 */
 export function VariableSelector({ variables, value, onChange }: { variables: AvailableVariable[]; value?: VariableRef; onChange: (value: VariableRef) => void }) {
   const [query, setQuery] = useState("");
-  const selected = value ? variables.find((item) => JSON.stringify(item.ref) === JSON.stringify(value)) : undefined;
+  const selected = value ? variables.find((item) => stableSerialize(item.ref) === stableSerialize(value)) : undefined;
   const filtered = useMemo(() => variables.filter((item) => `${item.label} ${item.group} ${item.dataType}`.toLowerCase().includes(query.trim().toLowerCase())), [query, variables]);
   return (
     <div className="sop-variable-selector">

@@ -2,6 +2,7 @@ import type {
   ExecutorIdentity,
   WorkflowExecutionEventIdentity,
   WorkflowIRNode,
+  WorkflowAgentVersionIdentity,
 } from "@orbit/workflow-core";
 import type { WorkflowVariableContext } from "./context.js";
 
@@ -23,6 +24,8 @@ export type WorkflowExecutorContext = {
   resumeData?: unknown;
   variables: WorkflowVariableContext;
   signal: AbortSignal;
+  /** 可选观测出口，记录解析后的业务输入与固定 Agent 身份。 */
+  emitInput?(input: Record<string, unknown>, identity: WorkflowExecutionEventIdentity, agentVersion: WorkflowAgentVersionIdentity): void;
   /** 当前产品节点实例的稳定事件身份；executor 只能追加自身 child run identity。 */
   executionIdentity?: WorkflowExecutionEventIdentity;
   emitLog(

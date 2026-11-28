@@ -17,6 +17,7 @@ import { createTestDraft } from "./test-fixtures.js";
 const roots: string[] = [];
 const CLOSED_STAGE_E_CAPABILITIES = {
   parallelMerge: false,
+  parallelFailFast: false,
   iteration: false,
   boundedLoop: false,
   nestedWorkflow: false,
@@ -81,12 +82,13 @@ describe("SopsService", () => {
     }
   });
 
-  it("共享生产矩阵继续拒绝 Parallel/Merge 发布", async () => {
+  it("共享生产矩阵继续拒绝 fail-fast 并行发布", async () => {
     const { database, service } = await setup();
     try {
       const source = createTestDraft("parallel-capability-gate");
       const definition = builtinNodeRegistry.get("parallel")!;
       const config = definition.createDefaultConfig();
+      config.failurePolicy = "fail-fast";
       const parallel = {
         kind: "builtin" as const,
         id: "parallel",
@@ -108,7 +110,7 @@ describe("SopsService", () => {
       await expect(service.publish(created.id, { expectedRevision: 0 })).rejects.toMatchObject({
         metadata: {
           diagnostics: expect.arrayContaining([
-            expect.objectContaining({ code: "runtime.capability-disabled", message: expect.stringContaining("parallelMerge") }),
+            expect.objectContaining({ code: "runtime.capability-disabled", message: expect.stringContaining("parallelFailFast") }),
           ]),
         },
       });
@@ -186,6 +188,8 @@ describe("SopsService", () => {
           { id: "agent-end", source: { nodeId: "agent", portId: "result" }, target: { nodeId: "end", portId: "in" } },
         ],
       });
+      expect(service.listDraftValidations()).toContainEqual(expect.objectContaining({ workflowId: created.id, revision: created.revision, result: expect.objectContaining({ ok: true }) }));
+      expect(service.previewImport(created).publishable).toBe(true);
       await expect(service.publish(created.id, { expectedRevision: 0 })).resolves.toMatchObject({ workflowId: created.id });
 
       const mismatched = service.createDraft({
@@ -197,6 +201,7 @@ describe("SopsService", () => {
           { id: "agent-end", source: { nodeId: "agent", portId: "result" }, target: { nodeId: "end", portId: "in" } },
         ],
       });
+      expect(service.listDraftValidations()).toContainEqual(expect.objectContaining({ workflowId: mismatched.id, result: expect.objectContaining({ ok: false }) }));
       await expect(service.publish(mismatched.id, { expectedRevision: 0 })).rejects.toBeInstanceOf(SopValidationError);
     } finally {
       database.onModuleDestroy();
@@ -233,6 +238,8 @@ describe("SopsService", () => {
         ],
       });
 
+      expect(service.listDraftValidations()).toContainEqual(expect.objectContaining({ workflowId: parent.id, result: expect.objectContaining({ ok: true }) }));
+      expect(service.previewImport(parent).publishable).toBe(true);
       await expect(service.publish(parent.id, { expectedRevision: 0 })).resolves.toMatchObject({ workflowId: parent.id });
       const mismatched = service.createDraft({
         ...parentSource,

@@ -106,6 +106,12 @@ export class WorkflowRunsService {
     return this.runs.listByWorkflow(`agent-test-${agentId}`);
   }
 
+  /** 返回指定工作流的近期运行索引；选中后再查询 Runtime 最新状态。 */
+  history(workflowId?: string): WorkflowRunSnapshot[] {
+    if (!workflowId?.trim()) throw new WorkflowRunControlError(400, "WORKFLOW_RUN_INVALID", "workflowId 不能为空。");
+    return this.runs.listByWorkflow(workflowId.trim());
+  }
+
   /** 查询 Agent 最新快照并同步本地索引。 */
   async get(runId: string): Promise<WorkflowRunSnapshot> {
     const run = runFrom(await this.agent.workflowRun(runId));

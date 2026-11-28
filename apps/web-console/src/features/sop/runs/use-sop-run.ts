@@ -1,27 +1,12 @@
 import { getErrorMessage } from "../../../lib/errors/error-factory";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  isTerminalWorkflowRunStatus,
-  type WorkflowDraft,
-  type WorkflowRunMode,
-  type WorkflowRunSnapshot,
-  type WorkflowRuntimeEvent,
-} from "@orbit/workflow-core";
-import {
-  cancelWorkflowRun,
-  createWorkflowRunEventStream,
-  fetchSopVersions,
-  fetchWorkflowRun,
-  resumeWorkflowRun,
-  startWorkflowRun,
-  type SopVersionSummary,
-  type WorkflowRunEventStream,
-} from "../../../api/index";
+import { isTerminalWorkflowRunStatus, type WorkflowDraft, type WorkflowRunMode, type WorkflowRunSnapshot, type WorkflowRuntimeEvent } from "@orbit/workflow-core";
+import { cancelWorkflowRun, createWorkflowRunEventStream, fetchSopVersions, fetchWorkflowRun, fetchWorkflowRuns, resumeWorkflowRun, startWorkflowRun, type SopVersionSummary } from "../../../api/index";
 import { appendWorkflowRuntimeEvent, applyWorkflowRuntimeEvent } from "./run-state";
 
 export type SopRunPhase = "idle" | "preparing" | "starting" | "running" | "terminal" | "error";
 
-/** SOP 运行控制 hook，集中处理启动、SSE 去重、终态和取消。 */
+/** SOP 运行控制：服务端历史、SSE 与查询共同观察同一个 Runtime run。 */
 export function useSopRun(input: {
   draft: () => WorkflowDraft;
   onEvent: (event: WorkflowRuntimeEvent) => void;
@@ -33,128 +18,141 @@ export function useSopRun(input: {
   const [run, setRun] = useState<WorkflowRunSnapshot | null>(null);
   const [events, setEvents] = useState<WorkflowRuntimeEvent[]>([]);
   const [versions, setVersions] = useState<SopVersionSummary[]>([]);
+  const [history, setHistory] = useState<WorkflowRunSnapshot[]>([]);
   const [message, setMessage] = useState("");
   const [decisionPending, setDecisionPending] = useState(false);
-  const streamRef = useRef<WorkflowRunEventStream | null>(null);
+  const terminalRun = useRef<WorkflowRunSnapshot>();
+  const generation = useRef(0);
+  const callbacks = useRef(input);
+  callbacks.current = input;
+  const workflowId = input.draft().id;
 
-  const stopStream = useCallback(() => {
-    streamRef.current?.close();
-    streamRef.current = null;
-  }, []);
+  useEffect(() => {
+    let disposed = false;
+    void fetchWorkflowRuns(workflowId).then((items) => {
+      if (!disposed) setHistory(items);
+    }).catch((error) => { if (!disposed) setMessage(getErrorMessage(error)); });
+    return () => { disposed = true; };
+  }, [workflowId]);
 
-  useEffect(() => stopStream, [stopStream]);
+  const runId = run?.id;
+  useEffect(() => {
+    if (!runId) return;
+    let disposed = false;
+    let fetching = false;
+    const epoch = generation.current;
+    async function refresh() {
+      if (fetching || disposed) return;
+      fetching = true;
+      try {
+        const snapshot = await fetchWorkflowRun(runId!);
+        if (disposed || epoch !== generation.current) return;
+        if (terminalRun.current?.id === runId && !isTerminalWorkflowRunStatus(snapshot.status)) return;
+        if (isTerminalWorkflowRunStatus(snapshot.status)) terminalRun.current = snapshot;
+        setRun(snapshot);
+        setPhase(isTerminalWorkflowRunStatus(snapshot.status) ? "terminal" : "running");
+        if (isTerminalWorkflowRunStatus(snapshot.status)) { clearInterval(timer); }
+      } catch (error) {
+        if (!disposed && epoch === generation.current) setMessage(getErrorMessage(error));
+      } finally { fetching = false; }
+    }
+    const stream = createWorkflowRunEventStream({
+      runId,
+      onEvent: (event) => {
+        if (disposed || epoch !== generation.current) return;
+        setEvents((current) => appendWorkflowRuntimeEvent(current, event));
+        if (terminalRun.current?.id === runId && event.type === "node.status") {
+          // 历史日志保留全部状态，画布只恢复与权威终态一致的节点标记。
+          if (terminalRun.current.nodeRuns[event.nodeId]?.status === event.status) callbacks.current.onEvent(event);
+          return;
+        }
+        if (terminalRun.current?.id === runId && (event.type === "run.status" || event.type === "run.waiting")) return;
+        setRun((current) => current?.id === runId ? applyWorkflowRuntimeEvent(current, event) : current);
+        callbacks.current.onEvent(event);
+      },
+      onError: () => { if (!disposed) setMessage("事件流正在重连，运行状态会继续通过查询更新。"); },
+      onTerminal: () => { void refresh(); },
+    });
+    const timer = setInterval(() => { void refresh(); }, 1500);
+    void refresh();
+    return () => { disposed = true; stream.close(); clearInterval(timer); };
+  }, [runId]);
+
+  useEffect(() => {
+    if (run) setHistory((items) => [run, ...items.filter((item) => item.id !== run.id)].sort((a, b) => b.createdAt - a.createdAt).slice(0, 10));
+  }, [run]);
 
   const prepare = useCallback(async (nextMode: WorkflowRunMode) => {
-    stopStream();
+    const epoch = ++generation.current;
     input.onReset();
-    setOpen(true);
-    setMode(nextMode);
-    setRun(null);
-    setEvents([]);
-    setMessage("");
-    setDecisionPending(false);
-    if (nextMode !== "production") {
-      setPhase("idle");
-      return;
-    }
+    setOpen(true); setMode(nextMode); setRun(null); setEvents([]); setMessage(""); setDecisionPending(false);
+    if (nextMode !== "production") { setPhase("idle"); return; }
     setPhase("preparing");
     try {
-      setVersions(await fetchSopVersions(input.draft().id));
-      setPhase("idle");
+      const items = await fetchSopVersions(input.draft().id);
+      if (epoch !== generation.current) return;
+      setVersions(items); setPhase("idle");
     } catch (error) {
-      setPhase("error");
-      setMessage(getErrorMessage(error));
+      if (epoch !== generation.current) return;
+      setPhase("error"); setMessage(getErrorMessage(error));
     }
-  }, [input, stopStream]);
+  }, [input]);
 
-  const start = useCallback(async (options: {
-    inputs: Record<string, unknown>;
-    nodeInputs: Record<string, unknown>;
-    targetNodeId?: string;
-    versionId?: string;
-  }) => {
-    stopStream();
-    input.onReset();
-    setRun(null);
-    setEvents([]);
-    setMessage("");
-    setDecisionPending(false);
-    setPhase("starting");
+  const start = useCallback(async (options: { inputs: Record<string, unknown>; nodeInputs: Record<string, unknown>; targetNodeId?: string; versionId?: string }) => {
+    const epoch = ++generation.current;
+    input.onReset(); setRun(null); setEvents([]); setMessage(""); setDecisionPending(false); setPhase("starting");
     try {
       const draft = input.draft();
-      const started = await startWorkflowRun({
-        workflowId: draft.id,
-        mode,
-        versionId: options.versionId,
-        draft: mode === "production" ? undefined : draft,
-        inputs: options.inputs,
-        targetNodeId: options.targetNodeId,
-        nodeInputs: options.nodeInputs,
-      });
-      setRun(started);
-      setPhase("running");
-      streamRef.current = createWorkflowRunEventStream({
-        runId: started.id,
-        onEvent: (event) => {
-          setEvents((current) => appendWorkflowRuntimeEvent(current, event));
-          setRun((current) => current ? applyWorkflowRuntimeEvent(current, event) : current);
-          input.onEvent(event);
-        },
-        onError: () => setMessage("事件流正在重连，已接收事件不会重复显示。"),
-        onTerminal: () => {
-          setPhase("terminal");
-          setMessage("");
-          void fetchWorkflowRun(started.id).then(setRun).catch((error: unknown) => {
-            setMessage(getErrorMessage(error));
-          });
-        },
-      });
+      const started = await startWorkflowRun({ workflowId: draft.id, mode, versionId: options.versionId, draft: mode === "production" ? undefined : draft, inputs: options.inputs, targetNodeId: options.targetNodeId, nodeInputs: options.nodeInputs });
+      if (epoch !== generation.current) return;
+      setRun(started); setPhase(isTerminalWorkflowRunStatus(started.status) ? "terminal" : "running");
     } catch (error) {
-      setPhase("error");
-      setMessage(getErrorMessage(error));
+      if (epoch !== generation.current) return;
+      setPhase("error"); setMessage(getErrorMessage(error));
     }
-  }, [input, mode, stopStream]);
+  }, [input, mode]);
+
+  const selectHistory = useCallback(async (id: string) => {
+    const epoch = ++generation.current;
+    input.onReset(); setRun(null); setEvents([]); setMessage(""); setDecisionPending(false); setPhase("preparing");
+    try {
+      const snapshot = await fetchWorkflowRun(id);
+      const published = snapshot.mode === "production" ? await fetchSopVersions(snapshot.workflowId) : undefined;
+      if (epoch !== generation.current) return;
+      if (published) setVersions(published);
+      if (isTerminalWorkflowRunStatus(snapshot.status)) terminalRun.current = snapshot;
+      setMode(snapshot.mode); setRun(snapshot); setPhase(isTerminalWorkflowRunStatus(snapshot.status) ? "terminal" : "running");
+    } catch (error) {
+      if (epoch !== generation.current) return;
+      setPhase("error"); setMessage(getErrorMessage(error));
+    }
+  }, [input]);
 
   const cancel = useCallback(async () => {
     if (!run) return;
+    const epoch = generation.current;
     try {
-      await cancelWorkflowRun(run.id);
-      setMessage("取消请求已发送，正在等待执行器停止。");
-    } catch (error) {
-      setMessage(getErrorMessage(error));
-    }
+      const snapshot = await cancelWorkflowRun(run.id);
+      if (epoch !== generation.current) return;
+      if (isTerminalWorkflowRunStatus(snapshot.status)) terminalRun.current = snapshot;
+      setRun(snapshot); setPhase(isTerminalWorkflowRunStatus(snapshot.status) ? "terminal" : "running"); setMessage("");
+    } catch (error) { if (epoch === generation.current) setMessage(getErrorMessage(error)); }
   }, [run]);
 
-  const resume = useCallback(async (decision: {
-    interruptId: string;
-    action: "approve" | "reject";
-    data: Record<string, unknown>;
-    idempotencyKey: string;
-  }) => {
+  const resume = useCallback(async (decision: { interruptId: string; action: "approve" | "reject"; data: Record<string, unknown>; idempotencyKey: string }) => {
     if (!run || run.status !== "waiting") return;
     const waiting = run.waiting?.waiting;
-    if (!waiting || (waiting.interruptId !== decision.interruptId && waiting.approvalRequestId !== decision.interruptId)) {
-      setMessage("当前决定不属于正在查看的 Workflow run。");
-      return;
-    }
-    setDecisionPending(true);
-    setMessage(decision.action === "approve" ? "正在恢复同意分支…" : "正在恢复拒绝分支…");
+    if (!waiting || (waiting.interruptId !== decision.interruptId && waiting.approvalRequestId !== decision.interruptId)) { setMessage("当前决定不属于正在查看的 Workflow run。"); return; }
+    const epoch = generation.current;
+    setDecisionPending(true); setMessage("正在恢复运行…");
     try {
-      const resumed = await resumeWorkflowRun(run.id, decision);
-      setRun(resumed);
-      setPhase(isTerminalWorkflowRunStatus(resumed.status) ? "terminal" : "running");
-      setMessage("");
-    } catch (error) {
-      setMessage(getErrorMessage(error));
-    } finally {
-      setDecisionPending(false);
-    }
+      const snapshot = await resumeWorkflowRun(run.id, decision);
+      if (epoch !== generation.current) return;
+      if (isTerminalWorkflowRunStatus(snapshot.status)) terminalRun.current = snapshot;
+      setRun(snapshot); setPhase(isTerminalWorkflowRunStatus(snapshot.status) ? "terminal" : "running"); setMessage("");
+    } catch (error) { if (epoch === generation.current) setMessage(getErrorMessage(error)); }
+    finally { if (epoch === generation.current) setDecisionPending(false); }
   }, [run]);
 
-  const close = useCallback(() => {
-    // 浮动控制台关闭只隐藏面板；运行中的 SSE 继续更新画布和 Trace。
-    setOpen(false);
-  }, []);
-
-  return { open, mode, phase, run, events, versions, message, decisionPending, prepare, start, cancel, resume, close, show: () => setOpen(true) };
+  return { open, mode, phase, run, events, versions, history, message, decisionPending, prepare, start, cancel, resume, selectHistory, close: () => setOpen(false), show: () => setOpen(true) };
 }

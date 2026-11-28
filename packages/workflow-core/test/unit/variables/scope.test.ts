@@ -4,7 +4,9 @@ import {
   getAvailableSubgraphVariables,
   getAvailableVariables,
   isSubgraphVariableRefAvailable,
+  isVariableRefAvailable,
 } from "../../../src/variables/scope.js";
+import { validateWorkflowDraft } from "../../../src/validation/publish.js";
 import { migrateSopDraftV1 } from "../../../src/migration/v1.js";
 
 describe("getAvailableVariables", () => {
@@ -92,4 +94,24 @@ describe("getAvailableVariables", () => {
       "loop:loop-1:previous-output:next-total",
     ]));
   });
+});
+
+it("Agent 输出按 schema 展开字段，发布校验拒绝不存在的字段路径", () => {
+  const draft = migrateSopDraftV1({ id: "d", name: "d", summary: "", updatedAt: 1, nodes: [{ id: "s", type: "start", label: "S", position: { x: 0, y: 0 } }, { id: "a", type: "process", label: "A", position: { x: 0, y: 1 } }, { id: "b", type: "process", label: "B", position: { x: 0, y: 2 } }], edges: [{ id: "sa", source: "s", target: "a" }, { id: "ab", source: "a", target: "b" }] });
+  const definition = builtinNodeRegistry.get("agent")!;
+  const config = { ...definition.createDefaultConfig(), outputSchema: { type: "object", properties: { text: { type: "string" }, meta: { type: "object", properties: { score: { type: "number" } } } } } };
+  draft.nodes[1] = { kind: "builtin", type: "agent", id: "a", version: 1, label: "翻译", position: { x: 0, y: 1 }, config, ports: definition.createPorts(config) };
+  const variables = getAvailableVariables(draft, "b");
+  expect(variables).toEqual(expect.arrayContaining([
+    expect.objectContaining({ label: "翻译.result.text", dataType: "string", ref: { scope: "node-output", nodeId: "a", portId: "result", path: ["text"] } }),
+    expect.objectContaining({ dataType: "number", ref: { scope: "node-output", nodeId: "a", portId: "result", path: ["meta", "score"] } }),
+  ]));
+  expect(isVariableRefAvailable(draft, "b", { portId: "result", path: ["text"], scope: "node-output", nodeId: "a" })).toBe(true);
+  expect(isVariableRefAvailable(draft, "b", { scope: "node-output", nodeId: "a", portId: "result", path: ["typo"] })).toBe(false);
+  const end = builtinNodeRegistry.get("end")!;
+  const endConfig = { outputs: [{ id: "report", name: "报告", dataType: "string" as const, value: { scope: "node-output" as const, nodeId: "a", portId: "result", path: ["text"] } }] };
+  draft.nodes[2] = { kind: "builtin", type: "end", id: "b", version: 1, label: "B", position: { x: 0, y: 2 }, config: endConfig, ports: end.createPorts(endConfig) };
+  expect(validateWorkflowDraft(draft).diagnostics.some((item) => item.code === "variable.unavailable")).toBe(false);
+  endConfig.outputs[0]!.value.path = ["typo"];
+  expect(validateWorkflowDraft(draft).diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ code: "variable.unavailable", location: { kind: "node", nodeId: "b" } })]));
 });

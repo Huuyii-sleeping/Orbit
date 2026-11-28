@@ -1,15 +1,15 @@
 import type { NodeConfigInspectorProps } from "../types";
-import { StageECapabilityNotice } from "../stage-e/StageEContractInspector";
+import { builtinNodeRegistry } from "@orbit/workflow-core";
 
 /** Merge 上游 Parallel 关联与确定性聚合策略编辑器。 */
 export function MergeInspector({ node, onChange, scopeNodes }: NodeConfigInspectorProps) {
   if (node.kind !== "builtin" || node.type !== "merge") return null;
   const parallelNodes = scopeNodes.filter((candidate) => candidate.kind === "builtin" && candidate.type === "parallel");
   const selectedExists = parallelNodes.some((candidate) => candidate.id === node.config.parallelNodeId);
-  const updateConfig = (config: typeof node.config) => onChange({ ...node, config });
+  const updateConfig = (config: typeof node.config) => onChange({ ...node, config, ports: builtinNodeRegistry.get("merge")!.createPorts(config) });
   return (
     <>
-      <StageECapabilityNotice type={node.type} />
+      <div className="sop-valid-item">等待关联并行节点的全部分支完成。每个结果包含 status 和 output/error；下游可据此判断是否需要修订或补偿。</div>
       <label className="sop-field"><span>关联 Parallel</span><select value={node.config.parallelNodeId} onChange={(event) => updateConfig({ ...node.config, parallelNodeId: event.target.value })}>
         <option value="">选择同一作用域中的 Parallel</option>
         {!selectedExists && node.config.parallelNodeId ? <option value={node.config.parallelNodeId}>未找到：{node.config.parallelNodeId}</option> : null}

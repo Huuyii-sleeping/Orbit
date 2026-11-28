@@ -2,6 +2,34 @@ import type { BuiltinWorkflowNode, WorkflowSubgraph } from "../contracts/nodes.j
 import type { VariableRef, WorkflowDataType } from "../contracts/primitives.js";
 import type { WorkflowDraft } from "../contracts/workflow.js";
 import { findAncestorNodeIds } from "../graph/graph.js";
+import { stableSerialize } from "../serialization/stable.js";
+import type { WorkflowNode } from "../contracts/nodes.js";
+import type { WorkflowJsonSchema } from "../contracts/json-schema.js";
+
+function nodeOutputVariables(node: WorkflowNode): AvailableVariable[] {
+  const variables: AvailableVariable[] = node.ports.outputs.map((port) => ({
+    id: `node-output:${node.id}:${port.id}`, label: `${node.label}.${port.name}`,
+    group: "上游节点", dataType: port.dataType,
+    ref: { scope: "node-output", nodeId: node.id, portId: port.id },
+  }));
+  if (node.kind === "builtin" && node.type === "agent") {
+    const visit = (schema: WorkflowJsonSchema, path: string[]) => {
+      for (const [key, field] of Object.entries(schema.properties ?? {})) {
+        const next = [...path, key];
+        const type = field.type;
+        const dataType: WorkflowDataType = type === "string" || type === "number" || type === "integer" || type === "boolean" || type === "object" || type === "array" || type === "null" ? type : "any";
+        variables.push({
+          id: `node-output:${node.id}:result:${JSON.stringify(next)}`,
+          label: `${node.label}.result.${next.join(".")}`, group: "上游节点", dataType,
+          ref: { scope: "node-output", nodeId: node.id, portId: "result", path: next },
+        });
+        visit(field, next);
+      }
+    };
+    visit(node.config.outputSchema, []);
+  }
+  return variables;
+}
 
 /** 变量选择器展示的类型化变量。 */
 export type AvailableVariable = {
@@ -34,13 +62,7 @@ export function getAvailableVariables(draft: WorkflowDraft, targetNodeId: string
       });
     }
     if (!ancestors.has(node.id)) continue;
-    for (const port of node.ports.outputs) variables.push({
-      id: `node-output:${node.id}:${port.id}`,
-      label: `${node.label}.${port.name}`,
-      group: "上游节点",
-      dataType: port.dataType,
-      ref: { scope: "node-output", nodeId: node.id, portId: port.id },
-    });
+    variables.push(...nodeOutputVariables(node));
   }
   for (const item of catalog.system ?? []) variables.push({ id: `system:${item.key}`, label: item.label ?? item.key, group: "系统", dataType: item.dataType, ref: { scope: "system", key: item.key } });
   for (const item of catalog.environment ?? []) variables.push({ id: `environment:${item.key}`, label: item.label ?? item.key, group: "环境", dataType: item.dataType, ref: { scope: "environment", key: item.key } });
@@ -50,7 +72,7 @@ export function getAvailableVariables(draft: WorkflowDraft, targetNodeId: string
 
 /** 验证变量引用是否在目标节点作用域内。 */
 export function isVariableRefAvailable(draft: WorkflowDraft, targetNodeId: string, ref: VariableRef, catalog: VariableScopeCatalog = {}): boolean {
-  return getAvailableVariables(draft, targetNodeId, catalog).some((variable) => JSON.stringify(variable.ref) === JSON.stringify(ref));
+  return getAvailableVariables(draft, targetNodeId, catalog).some((variable) => stableSerialize(variable.ref) === stableSerialize(ref));
 }
 
 function getSubgraphVariables(
@@ -68,13 +90,7 @@ function getSubgraphVariables(
   const ancestors = findAncestorNodeIds(subgraph.nodes, subgraph.edges, targetNodeId);
   for (const node of subgraph.nodes) {
     if (!ancestors.has(node.id)) continue;
-    for (const port of node.ports.outputs) variables.push({
-      id: `node-output:${node.id}:${port.id}`,
-      label: `${node.label}.${port.name}`,
-      group: "上游节点",
-      dataType: port.dataType,
-      ref: { scope: "node-output", nodeId: node.id, portId: port.id },
-    });
+    variables.push(...nodeOutputVariables(node));
   }
   return variables;
 }
@@ -135,5 +151,5 @@ export function isSubgraphVariableRefAvailable(
   ref: VariableRef,
 ): boolean {
   return getAvailableSubgraphVariables(container, targetNodeId)
-    .some((variable) => JSON.stringify(variable.ref) === JSON.stringify(ref));
+    .some((variable) => stableSerialize(variable.ref) === stableSerialize(ref));
 }

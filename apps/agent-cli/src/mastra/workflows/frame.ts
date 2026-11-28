@@ -2,6 +2,9 @@ import type {
   WorkflowExecutionEventIdentity,
   WorkflowIR,
   WorkflowIRNode,
+  WorkflowAgentVersionIdentity,
+  WorkflowNodeRunStatus,
+  WorkflowRuntimeError,
 } from "@orbit/workflow-core";
 import { z } from "zod";
 import { createStep, type OutputWriter, type Step } from "@mastra/core/workflows";
@@ -100,11 +103,16 @@ export const MASTRA_WORKFLOW_FRAME_SCHEMA = z.object({
 export type OrbitWorkflowNodeOutputEvent = {
   type: "orbit-workflow-node-event";
   payload: WorkflowExecutionEventIdentity & {
-    kind: "delta" | "log";
+    kind: "delta" | "log" | "input" | "status";
     nodeId: string;
     delta?: string;
     level?: "debug" | "info" | "warning" | "error";
     message?: string;
+    status?: WorkflowNodeRunStatus;
+    attempt?: number;
+    error?: WorkflowRuntimeError;
+    input?: Record<string, unknown>;
+    agentVersion?: WorkflowAgentVersionIdentity;
   };
 };
 
@@ -261,6 +269,7 @@ async function executeNode(
   };
   let lastError: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    let agentIdentity: WorkflowExecutionEventIdentity | undefined;
     let outputFailure: unknown;
     let pendingOutput = Promise.resolve();
     const emit = (payload: OrbitWorkflowNodeOutputEvent["payload"]): void => {
@@ -290,6 +299,11 @@ async function executeNode(
         variables: createMastraWorkflowVariableContext(frame),
         signal: nodeSignal,
         executionIdentity: baseIdentity,
+        emitInput: (input, identity, agentVersion) => {
+          agentIdentity = { ...baseIdentity, ...identity };
+          emit({ ...agentIdentity, kind: "input", nodeId: node.id, input, agentVersion });
+          emit({ ...agentIdentity, kind: "status", nodeId: node.id, status: "running", attempt });
+        },
         emitLog: (level, message, identity = {}) => emit({
           ...baseIdentity,
           ...identity,
@@ -306,6 +320,7 @@ async function executeNode(
           delta,
         }),
       }), node.execution.timeoutMs, signal);
+      if (agentIdentity) emit({ ...agentIdentity, kind: "status", nodeId: node.id, status: "succeeded", attempt });
       await flushOutput();
       if (result.suspend) {
         if (!suspend) throw new Error(`节点 ${node.id} 请求暂停，但 Mastra suspend 不可用。`);
@@ -332,6 +347,18 @@ async function executeNode(
         await flushOutput();
       } catch (outputError) {
         executionError = outputError;
+      }
+      if (agentIdentity) {
+        const error = executionError && typeof executionError === "object" ? executionError as Record<string, unknown> : {};
+        emit({ ...agentIdentity, kind: "status", nodeId: node.id, status: signal.aborted ? "cancelled" : "failed", attempt,
+          error: signal.aborted ? undefined : {
+            code: typeof error.code === "string" ? error.code : "WORKFLOW_AGENT_FAILED",
+            message: executionError instanceof Error ? executionError.message : String(executionError),
+            nodeId: node.id, attempt,
+            details: error.details && typeof error.details === "object" ? error.details as Record<string, unknown> : undefined,
+          },
+        });
+        await flushOutput();
       }
       if (signal.aborted) throw executionError;
       lastError = executionError;

@@ -76,6 +76,9 @@ export class WorkflowSseDecoder {
     if (value.type === "node.output") {
       return typeof value.nodeId === "string" && isRecord(value.output) ? value as WorkflowRuntimeEvent : undefined;
     }
+    if (value.type === "node.input") {
+      return typeof value.nodeId === "string" && isRecord(value.input) ? value as WorkflowRuntimeEvent : undefined;
+    }
     if (value.type === "run.output") {
       return isRecord(value.output) ? value as WorkflowRuntimeEvent : undefined;
     }

@@ -272,6 +272,8 @@ export function SopCanvasShell({
             run={run.run}
             events={run.events}
             versions={run.versions}
+            history={run.history}
+            onSelectHistory={(id) => { void run.selectHistory(id); }}
             message={run.message}
             decisionPending={run.decisionPending}
             onStart={(input) => {

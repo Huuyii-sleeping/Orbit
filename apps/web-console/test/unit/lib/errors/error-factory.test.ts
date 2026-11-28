@@ -7,6 +7,12 @@ import {
 } from "../../../../src/lib/errors/error-factory";
 
 describe("前端 error factory", () => {
+  it("SOP 的 Agent 输出格式错误提供明确的修复动作", () => {
+    expect(createAppError({ code: "WORKFLOW_AGENT_OUTPUT_SCHEMA_INVALID", message: "private details" })).toMatchObject({
+      kind: "validation", message: expect.stringContaining("输出格式"),
+    });
+  });
+
   it.each([
     [401, "authentication"],
     [403, "permission"],
