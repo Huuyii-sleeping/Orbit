@@ -39,6 +39,10 @@ describe.skipIf(!process.env.ORBIT_KEYCLOAK_FIXTURE_PATH)("真实 Keycloak Organ
     cleanup.push(() => new Promise<void>((resolve, reject) => { bff.closeAllConnections(); bff.close((error) => error ? reject(error) : resolve()); }));
     backend = await listenHttp(bff);
     const alice = await keycloak.login(baseURL, "alice");
+    // 模型控制面虽已装配，但 M2 执行/出口尚未验收，不能借 restricted 提前开放。
+    const closedModelAPI = await fetch(`${baseURL}/api/organization-model-connections`, { headers: { Cookie: alice.header() } });
+    expect(closedModelAPI.status).toBe(403);
+    expect(await closedModelAPI.json()).toMatchObject({ error: { code: "SAAS_CAPABILITY_NOT_ISOLATED" } });
     const bob = await keycloak.login(baseURL, "bob");
     const mallory = await keycloak.login(baseURL, "mallory");
     const request = (jar: ReturnType<typeof cookieJar>, path: string, body?: unknown) => fetch(`${baseURL}${path}`, {

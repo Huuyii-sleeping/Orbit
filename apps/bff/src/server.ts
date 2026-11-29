@@ -12,6 +12,8 @@ import { createTenantHttpLimits } from "@orbit/service-auth/http";
 import { createIdentityHttp } from "./identity/identity-http.js";
 import { resolveIdentityConfig, type IdentityOptions } from "./identity/identity-config.js";
 import type { BrowserIdentityConfiguration } from "@orbit/runtime-contracts";
+import { ModelInvocationsService } from "./models/model-invocations.service.js";
+import { mountModelRuntimeHttp } from "./models/model-runtime-http.js";
 
 export type BffServerOptions = AppModuleOptions & IdentityOptions;
 
@@ -25,6 +27,11 @@ export async function createBffHttpServer(options: BffServerOptions): Promise<Se
     const app = await NestFactory.create<NestExpressApplication>(AppModule.register({ ...options, requireTenantContext: !!saas }), { logger: ["error"] });
     // 公开最小能力，让 Web 在装配业务模块前决定登录与受限入口；不泄露 IdP 配置。
     const expressApp: Express = app.getHttpAdapter().getInstance();
+    if (identityConfig.mode === "saas" && identityConfig.modelAccess === "restricted") {
+      const token = resolveAgentServiceToken(options);
+      if (!token) throw new Error("Model runtime requires service credentials");
+      mountModelRuntimeHttp(expressApp, app.get(ModelInvocationsService), token);
+    }
     expressApp.get("/api/auth/config", (_req, res) => {
       if (saas) markSaasResponse(res);
       const config: BrowserIdentityConfiguration = { mode: identityConfig.mode,

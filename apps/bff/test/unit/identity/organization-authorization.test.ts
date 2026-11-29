@@ -21,11 +21,11 @@ describe("组织操作权限", () => {
     const access = (roles: string[]) => organizationAccess(verifiedIdentityFromClaims({
       iss: identity.issuer, sub: identity.subject, organization: { alpha: { id: "org-a" } }, orbit_org_roles: { "org-a": roles },
     })).permissions;
-    expect(access(["editor"])).toEqual(["workflow.read", "workflow.edit", "workflow.run"]);
+    expect(access(["editor"])).toEqual(["workflow.read", "workflow.edit", "workflow.run", "model.read", "model.use"]);
     expect(access(["publisher"])).toEqual(["workflow.read", "workflow.publish"]);
-    expect(access(["operator"])).toEqual(["workflow.read", "workflow.run", "workflow.cancel"]);
+    expect(access(["operator"])).toEqual(["workflow.read", "workflow.run", "workflow.cancel", "model.read", "model.use"]);
     expect(access(["approver"])).toEqual(["workflow.read", "workflow.approve"]);
-    expect(access(["editor", "approver"])).toEqual(["workflow.read", "workflow.edit", "workflow.run", "workflow.approve"]);
+    expect(access(["editor", "approver"])).toEqual(["workflow.read", "workflow.edit", "workflow.run", "workflow.approve", "model.read", "model.use"]);
   });
 
   it("缺少权限上下文直接拒绝，单独建立租户上下文不会获得操作授权", () => {

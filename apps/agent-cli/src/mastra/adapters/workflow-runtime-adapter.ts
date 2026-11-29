@@ -61,6 +61,7 @@ import { workflowOutputFailure } from "./workflow-output-failure.js";
 type NativeRun = Awaited<ReturnType<AnyWorkflow["createRun"]>>;
 
 type AdapterOptions = {
+  tenantModelsEnabled?: boolean;
   compiler: MastraWorkflowCompilerAdapter;
   root?: string;
   persistenceEnabled?: boolean;
@@ -128,10 +129,12 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
   private readonly journal: OrbitRuntimeEventJournal;
   private readonly runs: MastraWorkflowRunRepository;
   private readonly stageECapabilities: WorkflowStageECapabilityRegistry;
+  private readonly tenantModelsEnabled: boolean;
   private readonly active = new Map<string, ActiveWorkflowRun>();
   private readonly controlQueues = new Map<string, Promise<void>>();
 
   constructor(options: AdapterOptions) {
+    this.tenantModelsEnabled = options.tenantModelsEnabled === true;
     this.compiler = options.compiler;
     this.productRunId = options.productRunId ?? randomUUID;
     this.nativeRunId = options.nativeRunId ?? randomUUID;
@@ -172,7 +175,7 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
     this.assertMode(command);
     this.assertStageECapabilities(command);
     const ir = this.compileCommand(command);
-    if (tenant) assertTenantWorkflowIsolated(ir);
+    if (tenant) assertTenantWorkflowIsolated(ir, this.tenantModelsEnabled);
     this.assertCommand(command, ir);
     const productRunId = command.runId ?? this.productRunId();
     const nativeRunId = this.nativeRunId();
@@ -219,7 +222,8 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
     await this.cleanupExpiredTechnicalState();
     const record = await this.runs.get(runId);
     if (!record || !matchesServiceTenant(record.tenant)) return null;
-    if (record.tenant) assertTenantWorkflowIsolated(record.ir);
+    // 关闭执行开关后仍允许读取本组织历史；不因此恢复任何执行能力。
+    if (record.tenant) assertTenantWorkflowIsolated(record.ir, true);
     const snapshot = await this.enrichWaitingSnapshot(record, record.snapshot);
     if (snapshot !== record.snapshot) await this.runs.update({ ...record, snapshot });
     if (
@@ -244,7 +248,7 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
         await active.native.cancel();
         return { completion: active.completion };
       }
-      const native = await this.restoreNativeRun(record);
+      const native = await this.restoreNativeRun(record, true);
       await native.cancel();
       const cancelled = cancelledWorkflowSnapshot(record.snapshot);
       const projected = await this.finishSnapshot(record, cancelled, this.eventMapper(record));
@@ -652,8 +656,8 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
     return record;
   }
 
-  private async restoreNativeRun(record: StoredMastraWorkflowRun): Promise<NativeRun> {
-    if (record.tenant) assertTenantWorkflowIsolated(record.ir);
+  private async restoreNativeRun(record: StoredMastraWorkflowRun, cancelling = false): Promise<NativeRun> {
+    if (record.tenant) assertTenantWorkflowIsolated(record.ir, cancelling || this.tenantModelsEnabled);
     const compiled = this.compiler.compile(record.ir, { targetNodeId: record.targetNodeId });
     return compiled.workflow.createRun({ runId: record.nativeRunId });
   }

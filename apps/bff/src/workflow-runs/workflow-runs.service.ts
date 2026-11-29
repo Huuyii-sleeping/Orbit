@@ -1,3 +1,5 @@
+import { assertOrganizationWorkflowModels } from "../models/workflow-model-references.js";
+import { OrganizationModelConnectionsRepository } from "../models/organization-model-connections.repository.js";
 import type { BrowserWorkflowRun } from "@orbit/runtime-contracts";
 import { createHash } from "node:crypto";
 import { OrganizationOperationsService } from "../identity/organization-operations.service.js";
@@ -80,6 +82,7 @@ export class WorkflowRunsService {
     @Inject(AGENT_VERSION_REPOSITORY) private readonly agentVersions: AgentVersionResolver,
     @Inject(SopDatabase) private readonly storage: SopDatabase,
     @Inject(OrganizationOperationsService) private readonly operations: OrganizationOperationsService,
+    @Inject(OrganizationModelConnectionsRepository) private readonly modelConnections = new OrganizationModelConnectionsRepository(storage),
   ) {}
 
   /** 按草稿或发布版本启动运行；客户端不能直接提交生产快照。 */
@@ -100,6 +103,10 @@ export class WorkflowRunsService {
     assertWorkflowDefinitionBudget(workflow, { workflowVersions: {
       resolvePublishedVersion: (workflowId, versionId) => this.sops.getVersion(workflowId, versionId) ?? undefined,
     } });
+    if (this.storage.isTenantScoped) assertOrganizationWorkflowModels(workflow.nodes, {
+      models: this.modelConnections, workflowVersion: (workflowId, versionId) => this.sops.getVersion(workflowId, versionId),
+      agentVersions: this.agentVersions, requireUse: () => { this.operations.require("model.use"); },
+    });
     return this.launch(workflow, input, this.agentDependencies(workflow.nodes));
   }
 

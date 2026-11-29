@@ -1,3 +1,4 @@
+import { OrganizationModelConnectionError } from "../models/organization-model-connection-input.js";
 import { OrganizationAuthorizationError } from "../identity/organization-authorization.js";
 import { WorkflowResourceLimitError } from "@orbit/workflow-core";
 import { Body, Controller, Get, Inject, Param, Post, Query, Req, Res } from "@nestjs/common";
@@ -11,7 +12,7 @@ async function respond(res: ServerResponse, statusCode: number, action: () => Pr
   try {
     writeJson(res, statusCode, { ok: true, data: await action() });
   } catch (error) {
-    if (error instanceof WorkflowRunControlError || error instanceof OrganizationAuthorizationError || error instanceof WorkflowResourceLimitError) {
+    if (error instanceof OrganizationModelConnectionError || error instanceof WorkflowRunControlError || error instanceof OrganizationAuthorizationError || error instanceof WorkflowResourceLimitError) {
       if (error instanceof WorkflowRunControlError && error.statusCode === 429) res.setHeader("Retry-After", String(error.metadata.retryAfterSeconds ?? 60));
       writeJson(res, error.statusCode, errorPayload(error.code, error.message, "metadata" in error ? error.metadata : {}));
       return;

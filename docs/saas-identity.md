@@ -74,7 +74,7 @@ Agent 先验证内部 Bearer token，再校验单一、格式正确的租户 hea
 
 Runtime 在创建运行时持久化组织身份，并从 issuer 与组织 ID 派生执行 owner，忽略请求体伪造的 owner。运行归属不可修改；查询、取消、恢复和 SSE 在读取事件或操作 Mastra snapshot 前，均比较当前组织与持久化组织。不同组织或不同 issuer 的请求返回与不存在记录相同的 `404`。同组织成员共享运行；重启后继续使用持久化归属，审批幂等回执仍绑定原 run。
 
-当前租户 Workflow 只允许 Start、End、Template、Variable、Human Approval、Iteration 和 Subworkflow，递归检查容器及依赖。模型、工具、HTTP、代码、表达式等执行节点尚未完成资源与凭据隔离，因此明确拒绝。SaaS 审批节点引用固定策略 `organization.workflow.approve`；发布和启动拒绝未知策略，恢复仍需具备审批权且不是发起人。BFF 业务入口默认关闭，显式受限联调不代表完整 SaaS 工作台或生产部署已验收。Runtime 运行元数据仍依赖单进程本地持久化，不能让多个 Agent 进程共享同一运行目录。
+当前租户 Workflow 默认允许 Start、End、Template、Variable、Human Approval、Iteration 和 Subworkflow，递归检查容器及依赖。M2 独立模型开关启用后增加无工具 LLM；工具、HTTP、代码、表达式等执行节点仍拒绝。SaaS 审批节点引用固定策略 `organization.workflow.approve`；发布和启动拒绝未知策略，恢复仍需具备审批权且不是发起人。BFF 业务入口默认关闭，显式受限联调不代表完整 SaaS 工作台或生产部署已验收。Runtime 运行元数据仍依赖单进程本地持久化，不能让多个 Agent 进程共享同一运行目录。
 
 生产上线前须完成以下领域改造并各自通过越权回归，再逐项加入 SaaS 白名单：
 
@@ -83,4 +83,14 @@ Runtime 在创建运行时持久化组织身份，并从 issuer 与组织 ID 派
 3. Agent 会话、Memory、异步运行、SSE、审计和安全事件的租户归属与订阅过滤。
 4. 工具执行的租户工作目录、凭据隔离、网络限制、资源配额和成熟沙箱。
 
-页面已在真实 Keycloak/HTTPS 隔离环境联调。目标 IdP 配置、网络/证书与目标容量验收完成前，生产继续保持 `BFF_SAAS_WORKFLOW_ACCESS=disabled`，不向外部 SaaS 用户开放业务接口。后续再隔离模型凭据、会话 Memory、技能与工具执行环境。
+页面已在真实 Keycloak/HTTPS 隔离环境联调。目标 IdP 配置、网络/证书与目标容量验收完成前，生产继续保持 `BFF_SAAS_WORKFLOW_ACCESS=disabled`，不向外部 SaaS 用户开放业务接口。M2 模型能力需额外完成目标部署配置并显式开启；后续继续隔离会话 Memory、技能与工具执行环境。
+
+## M2 组织模型与本机配置边界
+
+`ModelCatalog` 和 `ModelConnectionStore` 只属于本机配置；可信租户不能装配、解析、列举或写入本机目录，不能解密本机连接，也不能回退部署模型 Key。检查覆盖跨请求复用的目录和直接仓库调用，本地 CLI 保留原有行为。
+
+M2 已接通 [组织模型连接与 OpenBao](organization-model-connections.md)：产品库 v10/v11 保存组织配置、不可变修订及调用账本，BFF 只读 metadata，执行端使用独立 data-only Token 读取精确版本。发布/启动与每次调用均校验组织引用；SSRF、超时、取消、并发与用量预算独立落实，未知用量保守记账。
+
+BFF `BFF_SAAS_MODEL_ACCESS=restricted` 与 Agent `AGENT_SAAS_MODEL_ACCESS=restricted` 为两个独立开关，默认均 disabled；BFF 同时要求受限 Workflow 已启用。模型控制面路径只在显式启用后进入 OIDC/同源/组织权限边界；Agent 的本机模型配置 API 仍拒绝租户访问。内部 `/internal/models/*` 仅接受服务 Bearer 和可信租户 header，浏览器 Cookie 不具备此权限，应限制在服务网络。
+
+真实 Keycloak、HTTPS、BFF、独立 Agent、OpenBao 与 Mastra/模型协议 fixture 全链已通过本机验收。供应商为隔离 fixture，未调用收费模型；目标部署的 OpenBao 认证续期与恢复、真实供应商、网络与容量继续由 M6/M7 验收。模型管理页面、聊天、Memory、Agent 工具与技能尚未开放，不能因 M2 完成就扩大到完整工作台。

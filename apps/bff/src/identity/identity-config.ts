@@ -14,6 +14,8 @@ export interface IdentityOptions {
     sessionStorePath?: string;
     /** 受限 Workflow 入口显式启用；默认关闭，部署方须先完成 IdP 验收。 */
     workflowAccess?: "disabled" | "restricted";
+    /** 模型控制面单独开关；启用前必须配置 Agent/OpenBao 与受控出口。 */
+    modelAccess?: "disabled" | "restricted";
   };
   filePath?: string;
 }
@@ -29,6 +31,7 @@ export type IdentityConfig = { mode: "local" } | {
   sessionSecret: string;
   sessionStorePath: string;
   workflowAccess: "disabled" | "restricted";
+  modelAccess: "disabled" | "restricted";
 };
 
 /** 在创建数据库和目录前解析配置；配置错误不包含原值，避免泄漏秘密。 */
@@ -53,8 +56,11 @@ export function resolveIdentityConfig(options: IdentityOptions = {}, env: NodeJS
   if (!sessionSecret || !/^[a-fA-F0-9]{64}$/.test(sessionSecret)) throw new Error("BFF_SESSION_SECRET must be 32 random bytes encoded as 64 hex characters");
   const workflowAccess = explicit?.workflowAccess ?? env.BFF_SAAS_WORKFLOW_ACCESS ?? "disabled";
   if (workflowAccess !== "disabled" && workflowAccess !== "restricted") throw new Error("BFF_SAAS_WORKFLOW_ACCESS must be disabled or restricted");
+  const modelAccess = explicit?.modelAccess ?? env.BFF_SAAS_MODEL_ACCESS ?? "disabled";
+  if (modelAccess !== "disabled" && modelAccess !== "restricted") throw new Error("BFF_SAAS_MODEL_ACCESS must be disabled or restricted");
+  if (modelAccess === "restricted" && workflowAccess !== "restricted") throw new Error("Model access requires restricted workflow access");
   return {
-    mode, baseURL, issuerBaseURL, jwksURL, clientID, clientSecret, sessionSecret, workflowAccess,
+    mode, baseURL, issuerBaseURL, jwksURL, clientID, clientSecret, sessionSecret, workflowAccess, modelAccess,
     sessionStorePath: explicit?.sessionStorePath ?? env.BFF_SESSION_STORE_PATH ?? join(options.filePath ? dirname(options.filePath) : join(process.cwd(), ".data"), ".sessions", "bff-sessions.sqlite"),
   };
 }

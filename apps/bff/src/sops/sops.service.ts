@@ -1,3 +1,5 @@
+import { assertOrganizationWorkflowModels } from "../models/workflow-model-references.js";
+import { OrganizationModelConnectionsRepository } from "../models/organization-model-connections.repository.js";
 import { Inject, Injectable } from "@nestjs/common";
 import {
   createContentHash,
@@ -65,10 +67,11 @@ function changedIds<T extends { id: string }>(from: T[], to: T[]): { added: stri
 export class SopsService {
   constructor(
     @Inject(SOPS_REPOSITORY) private readonly repository: SopsRepository,
-    @Inject(SopDatabase) private readonly storage: Pick<SopDatabase, "health" | "backup" | "restore">,
+    @Inject(SopDatabase) private readonly storage: SopDatabase,
     @Inject(OrganizationOperationsService) private readonly operations: OrganizationOperationsService,
     @Inject(AGENT_VERSION_REPOSITORY) private readonly agentVersions?: AgentVersionResolver,
     @Inject(WORKFLOW_STAGE_E_CAPABILITY_REGISTRY) private readonly stageECapabilities?: WorkflowStageECapabilityRegistry,
+    @Inject(OrganizationModelConnectionsRepository) private readonly modelConnections = new OrganizationModelConnectionsRepository(storage),
   ) {}
 
   listDrafts(): WorkflowDraft[] {
@@ -123,7 +126,13 @@ export class SopsService {
         stageECapabilities: this.stageECapabilities,
       });
       if (!validation.ok) throw new SopValidationError("发布前校验未通过。", { diagnostics: validation.diagnostics });
+      const checkModels = () => assertOrganizationWorkflowModels(draft.nodes, {
+        models: this.modelConnections, workflowVersion: (workflowId, versionId) => this.repository.getVersion(workflowId, versionId), agentVersions: this.agentVersions,
+      });
+      if (actor) checkModels();
       const contentHash = await createContentHash(normalizeWorkflowContent(draft));
+      // hash 计算让出事件循环后，连接可能已被停用；发布事务前再次验证。
+      if (actor) checkModels();
       return this.repository.publishVersion({
         schemaVersion: draft.schemaVersion,
         workflowId: draft.id,

@@ -9,10 +9,10 @@ export interface OrganizationOperationDetail {
   interruptId?: string;
   idempotencyKeyHash?: string;
   decision?: "approve" | "reject";
-  mutation?: "draft.create" | "draft.save" | "draft.delete" | "draft.import" | "draft.from-version" | "draft.from-template" | "template.save" | "template.delete";
+  mutation?: "draft.create" | "draft.save" | "draft.delete" | "draft.import" | "draft.from-version" | "draft.from-template" | "template.save" | "template.delete" | "model.create" | "model.update" | "model.delete" | "model.restore";
 }
 
-type OperationResource = { type: "workflow" | "run" | "template"; id: string };
+type OperationResource = { type: "workflow" | "run" | "template" | "model-connection"; id: string };
 
 /** 业务层权限入口与持久化操作审计；本地模式由数据库装配显式决定。 */
 @Injectable()
@@ -53,20 +53,20 @@ export class OrganizationOperationsService {
   }
 
   /** 本地 SQLite 业务写入与成功审计同事务；结果审计失败时回滚业务写入。 */
-  mutate<T>(resource: OperationResource, mutation: NonNullable<OrganizationOperationDetail["mutation"]>, operation: () => T): T {
-    const actor = this.require("workflow.edit");
+  mutate<T>(resource: OperationResource, mutation: NonNullable<OrganizationOperationDetail["mutation"]>, operation: () => T, permission: OrganizationPermission = "workflow.edit"): T {
+    const actor = this.require(permission);
     if (!actor) return operation();
     const operationId = randomUUID();
     const detail = { mutation };
-    this.append(actor, "workflow.edit", resource, operationId, "requested", detail);
+    this.append(actor, permission, resource, operationId, "requested", detail);
     try {
       return this.storage.database.transaction(() => {
         const result = operation();
-        this.append(actor, "workflow.edit", resource, operationId, "succeeded", detail);
+        this.append(actor, permission, resource, operationId, "succeeded", detail);
         return result;
       })();
     } catch (error) {
-      this.append(actor, "workflow.edit", resource, operationId, "failed", detail, "MUTATION_FAILED");
+      this.append(actor, permission, resource, operationId, "failed", detail, "MUTATION_FAILED");
       throw error;
     }
   }

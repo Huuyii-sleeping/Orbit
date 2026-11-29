@@ -17,6 +17,8 @@
     "test:identity:keycloak": "node scripts/run-keycloak-smoke.mjs",
     "test:identity:browser": "node scripts/run-keycloak-smoke.mjs --browser",
     "test:identity:capacity": "node scripts/run-keycloak-smoke.mjs --capacity",
+    "test:models:openbao": "node scripts/run-openbao-smoke.mjs",
+    "test:models:saas": "node scripts/run-openbao-smoke.mjs --identity",
     "dev:skill-registry": "pnpm --filter skill-registry dev",
     "build:skill-registry": "pnpm --filter skill-registry build",
     "test:skill-registry": "pnpm --filter skill-registry test",

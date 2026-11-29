@@ -7,6 +7,12 @@ const env = {
 };
 
 describe("identity configuration", () => {
+  it("模型是独立受限开关，不能在 Workflow 关闭时启用", () => {
+    expect(resolveIdentityConfig({}, env)).toMatchObject({ modelAccess: "disabled" });
+    expect(() => resolveIdentityConfig({}, { ...env, BFF_SAAS_MODEL_ACCESS: "restricted" })).toThrow("requires restricted");
+    expect(() => resolveIdentityConfig({}, { ...env, BFF_SAAS_MODEL_ACCESS: "all" })).toThrow("BFF_SAAS_MODEL_ACCESS");
+    expect(resolveIdentityConfig({}, { ...env, BFF_SAAS_MODEL_ACCESS: "restricted", BFF_SAAS_WORKFLOW_ACCESS: "restricted" })).toMatchObject({ modelAccess: "restricted" });
+  });
   it("defaults to local only outside production and requires production identity", () => {
     expect(resolveIdentityConfig({}, {})).toEqual({ mode: "local" });
     expect(() => resolveIdentityConfig({}, { NODE_ENV: "production" })).toThrow(/OIDC_BASE_URL/);

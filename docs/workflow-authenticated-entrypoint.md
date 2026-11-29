@@ -137,7 +137,7 @@ runner 正常结束或报告失败时会删除本轮容器、realm、数据库�
 pnpm test:identity:browser
 ```
 
-除 Docker/OpenSSL 外，该项需要独立测试环境提供 Playwright（本轮 1.62.1）与 Chromium/Chrome。默认从 `playwright` 包加载；可用 `ORBIT_PLAYWRIGHT_MODULE` 指定已安装包的入口绝对路径，`ORBIT_BROWSER_EXECUTABLE` 指定浏览器路径。当前机器使用宿主捆绑的 Playwright 和本机 Chrome，未向生产依赖添加浏览器库；npm 网络不可达时也不阻止使用已有测试运行时。
+除 Docker/OpenSSL 外，该项需要 Chromium/Chrome。BFF 已将 Playwright 1.62.1 固定为开发依赖，不进入生产依赖；默认从 `playwright` 包加载。可用 `ORBIT_PLAYWRIGHT_MODULE` 指定已安装包的入口绝对路径，`ORBIT_BROWSER_EXECUTABLE` 指定浏览器路径。当前机器使用宿主捆绑的 Playwright 和本机 Chrome，未向生产依赖添加浏览器库；npm 网络不可达时也不阻止使用已有测试运行时。
 
 该命令同时执行既有 Keycloak API live 与真实页面 live。页面测试通过真实密码表单登录 Alice、Bob、Mallory，覆盖创建、修订冲突、发布、同意/拒绝/取消、运行 ID 查询、两个组织与多页签清理、注销及模式接口故障时默认拒绝。浏览器上下文仅对本轮自签测试证书设置 `ignoreHTTPSErrors`；Node 与 Keycloak 仍验证测试 CA。生产浏览器不得忽略证书错误。
 

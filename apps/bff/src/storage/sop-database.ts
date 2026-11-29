@@ -1,3 +1,5 @@
+import { migrateOrganizationModelConnections } from "./migrations/organization-model-connections.js";
+import { migrateModelInvocations } from "./migrations/model-invocations.js";
 import { migrateOrganizationAuthorization } from "./migrations/organization-authorization.js";
 import { replaceSopBackup } from "../sops/sop-backup.js";
 import { Injectable, type OnModuleDestroy } from "@nestjs/common";
@@ -15,7 +17,7 @@ export type SopDatabaseOptions = {
   requireTenantContext?: boolean;
 };
 
-const latestMigrationVersion = 9;
+const latestMigrationVersion = 11;
 
 function readPragmaValue(row: unknown, key: string): string {
   if (!row || typeof row !== "object") return "";
@@ -117,6 +119,9 @@ export class SopDatabase implements OnModuleDestroy {
         "select id, agent_profile_id, version, content_hash, name, description, snapshot_json, created_by, release_notes, created_at from agent_versions limit 0",
         "select issuer, tenant_id, id, revision, profile_json, created_at, updated_at from agent_profiles limit 0",
         "select initiated_by from workflow_runs limit 0",
+        "select issuer, tenant_id, id, revision, reference, deleted_at from organization_model_connections limit 0",
+        "select issuer, tenant_id, connection_id, reference, revision, config_json, created_at from organization_model_revisions limit 0",
+        "select issuer, tenant_id, id, reference, charged_tokens, completion_json from organization_model_invocations limit 0",
         "select issuer, tenant_id, operation_id, subject, action, resource_type, resource_id, phase, detail_json, created_at from organization_audit_events limit 0",
       ];
       for (const sql of requiredSchema) candidate.database.prepare(sql).all();
@@ -468,6 +473,8 @@ export class SopDatabase implements OnModuleDestroy {
       })();
     }
     if (current.version < 9) migrateOrganizationAuthorization(database);
+    if (current.version < 10) migrateOrganizationModelConnections(database);
+    if (current.version < 11) migrateModelInvocations(database);
     const after = database.prepare("select coalesce(max(version), 0) as version from schema_migrations").get() as { version: number };
     if (after.version !== latestMigrationVersion) throw new SopStorageError(`不支持的 SOP 数据库迁移版本：${after.version}。`);
   }

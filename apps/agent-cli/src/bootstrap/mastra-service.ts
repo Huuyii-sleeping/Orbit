@@ -22,6 +22,8 @@ import { AgentService } from "../service-api/index.js";
 import { resolveBoundSkills, toPromptSkillBlocks } from "../skills/loader.js";
 import { ToolServiceExecutionPort } from "../tools/tool-execution-port.js";
 import { createBuiltinWorkflowExecutorRegistry } from "../workflows/executors/index.js";
+import { createOrganizationModelResolver } from "./organization-models.js";
+import type { MastraWorkflowAgentResolver } from "../mastra/workflows/agent-executor.js";
 
 const MASTRA_RUNTIME_VERSION = "1.52.1";
 
@@ -29,7 +31,9 @@ const MASTRA_RUNTIME_VERSION = "1.52.1";
 export async function createMastraAgentService(
   deps: Pick<AgentAppRuntimeDeps, "toolService" | "modelPolicyService" | "model" | "promptSource">,
   host: AgentHost,
+  options: { organizationModels?: MastraWorkflowAgentResolver } = {},
 ): Promise<AgentService> {
+  const organizationModels = options.organizationModels ?? createOrganizationModelResolver();
   const modelCatalog = new ModelCatalog();
   const shared = await getOrCreateMastraRuntime();
   const memory = new MastraMemoryRuntimeAdapter(shared.memory);
@@ -58,6 +62,7 @@ export async function createMastraAgentService(
       registry: agentRegistry,
       modelCatalog,
       modelPolicyService: deps.modelPolicyService,
+      organizationModels,
     })))
     .register(new MastraWorkflowAgentNodeExecutor({
       runtime: agent,
@@ -70,6 +75,7 @@ export async function createMastraAgentService(
     }))
     .register(new MastraWorkflowToolExecutor(tools));
   const workflow = new MastraWorkflowRuntimeAdapter({
+    tenantModelsEnabled: !!organizationModels,
     compiler: new MastraWorkflowCompilerAdapter({
       mastra: shared.mastra,
       executors: workflowExecutors,

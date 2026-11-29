@@ -1,7 +1,7 @@
 import { createServer, type ServerResponse } from "node:http";
 
 /** 协议测试端点；只模拟供应商 HTTP，SDK、Mastra Agent 和工具执行使用真实实现。 */
-export async function startModelProvider(options: { tool?: { name: string; input: Record<string, unknown> }; textOnly?: boolean } = {}) {
+export async function startModelProvider(options: { tool?: { name: string; input: Record<string, unknown> }; textOnly?: boolean; omitUsage?: boolean } = {}) {
   const requests: Array<{
     path: string;
     headers: Record<string, unknown>;
@@ -13,7 +13,7 @@ export async function startModelProvider(options: { tool?: { name: string; input
   const toolInput = options.tool?.input ?? { value: "hello" };
   const input = JSON.stringify(toolInput);
   function sse(response: ServerResponse, payload: unknown, event?: string) {
-    response.write(`${event ? `event: ${event}\n` : ""}data: ${JSON.stringify(payload)}\n\n`);
+    response.write(`${event ? `event: ${event}\n` : ""}data: ${JSON.stringify(payload, (key, value) => options.omitUsage && ["usage", "usageMetadata"].includes(key) ? undefined : value)}\n\n`);
   }
   const server = createServer(async (request, response) => {
     let raw = "";

@@ -1,3 +1,4 @@
+import { OrganizationModelConnectionsRepository } from "../models/organization-model-connections.repository.js";
 import { Module, type DynamicModule } from "@nestjs/common";
 import { SqliteWorkflowRunsRepository } from "./sqlite-workflow-runs.repository.js";
 import { WORKFLOW_RUNS_REPOSITORY } from "./workflow-runs.types.js";
@@ -19,6 +20,7 @@ export class WorkflowRunsModule {
       imports: [options.runtime, options.database, options.versions, options.sops, OrganizationAuthorizationModule.register(options.database)],
       controllers: [WorkflowRunsController],
       providers: [
+        OrganizationModelConnectionsRepository,
         { provide: WORKFLOW_RUNS_REPOSITORY, useClass: SqliteWorkflowRunsRepository },
         WorkflowRunsService,
       ],

@@ -27,6 +27,8 @@ Web 只访问 BFF 的 `/api/*`。产品层使用共享契约，Mastra 的内部�
 
 对外 SaaS 的认证、租户隔离现状和部署要求见 [SaaS 身份说明](docs/saas-identity.md)。默认仅开放身份和个人配置接口；SaaS `/studio` 已支持登录、组织选择和受限审批工作流，预发布联调可显式启用 [受限 Workflow 入口](docs/workflow-authenticated-entrypoint.md)，生产 IdP 与部署验收仍待完成。
 
+M2 已接通组织模型管理、固定引用、OpenBao 独立凭据、无工具 LLM 执行、SSRF 出口和调用额度，详见 [组织模型连接说明](docs/organization-model-connections.md)。两端模型开关默认关闭，目标部署验收后再显式启用。
+
 服务端后续开发按 [Server 开发路线与进度](docs/server-development-roadmap.md) 推进，文档包含当前状态、阶段任务、验收条件和代码入口，可在侧边栏打开并随开发更新。
 
 服务端按进程内模块组织，现有部署和端口保持不变：
@@ -111,6 +113,8 @@ Mastra 的 Memory 和 snapshot 使用 LibSQL，数据位于 `<cwd>/.runtime/mast
 模型、安全、保留期和隐私选项见 `apps/agent-cli/src/config/runtime-config.ts`。运行数据、`.env` 和凭据不提交到 Git。
 
 ## 多模型接入
+
+本节描述本地工作台与 CLI 配置；共享 SaaS 使用上文的组织连接、OpenBao 和独立执行策略，不读取本机连接或环境模型 Key。
 
 Agent 详情分为「配置」「试跑」「版本」三个页签；切换页签保留未保存的草稿和测试输入。配置按基本信息、职责、模型、能力和高级配置分区，场景、颜色和标签收在展示设置中。
 

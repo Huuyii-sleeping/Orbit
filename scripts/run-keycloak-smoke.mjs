@@ -10,12 +10,14 @@ import { createTestHttpsProxy } from "./test-https-proxy.mjs";
 const exec = promisify(execFile);
 const browser = process.argv.includes("--browser");
 const capacity = process.argv.includes("--capacity");
+const models = process.argv.includes("--models");
 const image = "quay.io/keycloak/keycloak@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007"; // 26.4.7 multi-arch manifest
 const root = await mkdtemp(join(tmpdir(), "orbit-keycloak-smoke-"));
 const container = `orbit-keycloak-smoke-${randomBytes(6).toString("hex")}`;
 const password = randomBytes(32).toString("hex");
 let started = false;
 let proxy;
+let baoProxy;
 try {
   const keyPath = join(root, "test.key"); const certPath = join(root, "test.crt");
   await exec("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=Orbit isolated test",
@@ -44,8 +46,19 @@ try {
   }
   const configPath = join(root, "fixture.json");
   await writeFile(configPath, JSON.stringify({ baseURL, admin: "orbit-test-admin", password, keyPath, certPath }), { mode: 0o600 });
-  const result = await exec("pnpm", ["--filter", "agent-bff", "test", "test/live/keycloak-workflow.test.ts", ...(browser ? ["test/live/keycloak-browser.test.mjs"] : []), ...(capacity ? ["test/live/keycloak-capacity.test.ts"] : []), "--maxWorkers=1", "--minWorkers=1"], {
-    env: { ...process.env, NODE_ENV: "production", NODE_EXTRA_CA_CERTS: certPath, ORBIT_KEYCLOAK_FIXTURE_PATH: configPath, ORBIT_BROWSER_SMOKE: browser ? "1" : "", ORBIT_CAPACITY_SMOKE: capacity ? "1" : "" }, timeout: 300_000, maxBuffer: 4_194_304,
+  let baoConfigPath = process.env.ORBIT_OPENBAO_FIXTURE_PATH;
+  if (models) {
+    if (!baoConfigPath) throw new Error("M2 smoke requires isolated OpenBao fixture");
+    const { readFile } = await import("node:fs/promises");
+    const baoConfig = JSON.parse(await readFile(baoConfigPath, "utf8"));
+    if (new URL(baoConfig.baseURL).hostname !== "127.0.0.1") throw new Error("M2 smoke requires loopback OpenBao fixture");
+    baoProxy = await createTestHttpsProxy(keyPath, certPath, () => baoConfig.baseURL);
+    await new Promise((resolve, reject) => { baoProxy.once("error", reject); baoProxy.listen(0, "127.0.0.1", resolve); });
+    baoConfigPath = join(root, "openbao-https.json");
+    await writeFile(baoConfigPath, JSON.stringify({ ...baoConfig, baseURL: `https://127.0.0.1:${baoProxy.address().port}` }), { mode: 0o600 });
+  }
+  const result = await exec("pnpm", ["--filter", "agent-bff", "test", "test/live/keycloak-workflow.test.ts", ...(models ? ["test/live/keycloak-models.test.ts"] : []), ...(browser ? ["test/live/keycloak-browser.test.mjs"] : []), ...(capacity ? ["test/live/keycloak-capacity.test.ts"] : []), "--maxWorkers=1", "--minWorkers=1"], {
+    env: { ...process.env, NODE_ENV: "production", NODE_EXTRA_CA_CERTS: certPath, ORBIT_KEYCLOAK_FIXTURE_PATH: configPath, ORBIT_OPENBAO_FIXTURE_PATH: baoConfigPath ?? "", ORBIT_MODEL_SMOKE: models ? "1" : "", ORBIT_BROWSER_SMOKE: browser ? "1" : "", ORBIT_CAPACITY_SMOKE: capacity ? "1" : "" }, timeout: 300_000, maxBuffer: 4_194_304,
   });
   process.stdout.write(result.stdout); process.stderr.write(result.stderr);
 } catch (error) {
@@ -55,6 +68,7 @@ try {
   process.exitCode = 1;
 } finally {
   if (proxy) { proxy.closeAllConnections(); await new Promise((resolve) => proxy.close(resolve)); }
+  if (baoProxy) { baoProxy.closeAllConnections(); await new Promise((resolve) => baoProxy.close(resolve)); }
   if (started) {
     try { await exec("docker", ["rm", "--force", container]); }
     catch { console.error("Could not remove test container:", container); process.exitCode = 1; }

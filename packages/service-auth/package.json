@@ -8,6 +8,10 @@
     "./http": {
       "types": "./dist/tenant-http-limits.d.ts",
       "import": "./dist/tenant-http-limits.js"
+    },
+    "./openbao": {
+      "types": "./dist/openbao-model-client.d.ts",
+      "import": "./dist/openbao-model-client.js"
     }
   },
   "files": ["dist"],

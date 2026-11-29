@@ -15,6 +15,13 @@ const codeGraph: WorkflowIRGraph = { ...graph, nodes: [{
 }] };
 
 describe("共享租户执行策略", () => {
+  it("模型需要独立开关；启用模型也不能扩大到代码、HTTP 或工具", () => {
+    const llm: WorkflowIRGraph = { ...graph, nodes: [{ ...graph.nodes[0]!, type: "llm", config: builtinNodeRegistry.get("llm")!.createDefaultConfig() }] };
+    expect(() => assertTenantWorkflowIsolated(llm)).toThrow(/llm/);
+    expect(() => assertTenantWorkflowIsolated(llm, true)).not.toThrow();
+    expect(() => assertTenantWorkflowIsolated(codeGraph, true)).toThrow(/code/);
+    for (const type of ["http", "tool", "agent"]) expect(() => assertTenantWorkflowIsolated({ ...graph, nodes: [{ ...llm.nodes[0]!, type }] } as WorkflowIRGraph, true)).toThrow();
+  });
   it("允许纯数据节点，但拒绝代码和藏在容器内的未隔离节点", () => {
     expect(() => assertTenantWorkflowIsolated(graph)).not.toThrow();
     expect(() => assertTenantWorkflowIsolated(codeGraph)).toThrow(/code/);

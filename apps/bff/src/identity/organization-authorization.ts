@@ -6,15 +6,15 @@ import type { OrganizationRole } from "./organization-roles.js";
 
 /** 组织内操作契约；拥有权限仍需通过资源归属、输入和执行能力检查。 */
 export const ORGANIZATION_PERMISSIONS = [
-  "workflow.read", "workflow.edit", "workflow.publish", "workflow.run", "workflow.cancel", "workflow.approve", "organization.members.manage",
+  "workflow.read", "workflow.edit", "workflow.publish", "workflow.run", "workflow.cancel", "workflow.approve", "organization.members.manage", "model.read", "model.manage", "model.use",
 ] as const;
 export type OrganizationPermission = typeof ORGANIZATION_PERMISSIONS[number];
 
 const rolePermissions: Record<OrganizationRole, readonly OrganizationPermission[]> = {
   viewer: ["workflow.read"],
-  editor: ["workflow.read", "workflow.edit", "workflow.run"],
+  editor: ["workflow.read", "workflow.edit", "workflow.run", "model.read", "model.use"],
   publisher: ["workflow.read", "workflow.publish"],
-  operator: ["workflow.read", "workflow.run", "workflow.cancel"],
+  operator: ["workflow.read", "workflow.run", "workflow.cancel", "model.read", "model.use"],
   approver: ["workflow.read", "workflow.approve"],
   admin: ORGANIZATION_PERMISSIONS,
 };

@@ -18,10 +18,14 @@ const identityAllowed = new Set([
 const changes = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /** 只开放已经完成组织归属、权限和运行隔离验收的纯数据 Workflow API。 */
-function isAllowedSaasRoute(method: string, pathname: string, workflowAccess: boolean): boolean {
+function isAllowedSaasRoute(method: string, pathname: string, workflowAccess: boolean, modelAccess: boolean): boolean {
   const route = `${method} ${pathname}`;
   if (identityAllowed.has(route)) return true;
   if (!workflowAccess) return false;
+  if (modelAccess && (/^(GET|POST) \/api\/organization-model-connections$/.test(route)
+    || /^(GET|PATCH|DELETE) \/api\/organization-model-connections\/[^/%]+$/.test(route)
+    || /^POST \/api\/organization-model-connections\/[^/%]+\/restore$/.test(route)
+    || route === "GET /api/organization-model-connections/usage/today")) return true;
   if (/^(GET|POST) \/api\/sops$/.test(route)) return true;
   if (/^(GET|PUT) \/api\/sops\/(?!storage$|import$)[^/%]+$/.test(route)) return true;
   if (/^POST \/api\/sops\/[^/%]+\/(?:publish|autosave)$/.test(route)) return true;
@@ -85,7 +89,7 @@ export function createIdentityHttp(config: Extract<IdentityConfig, { mode: "saas
       writeJson(res, 401, errorPayload("AUTH_REQUIRED", "Sign in is required"));
       return;
     }
-    if (!isAllowedSaasRoute(req.method, url.pathname, config.workflowAccess === "restricted")) {
+    if (!isAllowedSaasRoute(req.method, url.pathname, config.workflowAccess === "restricted", config.modelAccess === "restricted")) {
       writeJson(res, 403, errorPayload("SAAS_CAPABILITY_NOT_ISOLATED", "This capability is unavailable in shared SaaS mode"));
       return;
     }
