@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { MODEL_FORMATS } from "../lib/model-formats";
+import { useModelProviders } from "../hooks/use-model-providers";
+import { ModelProviderSelect } from "./ModelProviderSelect";
 import {
   createModelConnection,
   updateModelConnection,
@@ -17,7 +18,7 @@ export function ModelConnectionForm({
   onCancel: () => void;
 }) {
   const [name, setName] = useState(connection?.name ?? "");
-  const [provider, setProvider] = useState(connection?.provider ?? "openai-compatible");
+  const [provider, setProvider] = useState(connection?.provider ?? "");
   const [modelId, setModelId] = useState(connection?.modelId ?? "");
   const [baseUrl, setBaseUrl] = useState(connection?.baseUrl ?? "");
   const [apiKey, setApiKey] = useState("");
@@ -25,12 +26,19 @@ export function ModelConnectionForm({
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const directory = useModelProviders();
+  const selected = directory.providers.find((item) => item.id === provider);
+
   async function save() {
+    if (directory.loading || directory.error || !selected || selected.unavailableReason) {
+      setError("请先加载供应商目录并选择可用的接入方式。");
+      return;
+    }
     if (
       !modelId.trim() ||
-      (provider === "openai-compatible" && !baseUrl.trim())
+      (selected.requiresBaseUrl && !baseUrl.trim())
     ) {
-      setError("请填写模型 ID；OpenAI 兼容接口还需要 API 地址。");
+      setError("请填写模型 ID 和当前接入方式要求的完整 API 地址。");
       return;
     }
     setSaving(true);
@@ -57,25 +65,7 @@ export function ModelConnectionForm({
 
   return (
     <section className="model-connection-form" aria-label={connection ? "编辑模型配置" : "添加模型配置"}>
-      <div className="field">
-        <label htmlFor="connection-format">接口格式</label>
-        <select
-          id="connection-format"
-          className="input"
-          autoFocus
-          value={provider}
-          onChange={(event) => setProvider(event.target.value)}
-        >
-          {MODEL_FORMATS.map((format) => (
-            <option key={format.value} value={format.value}>
-              {format.label}
-            </option>
-          ))}
-        </select>
-        <p className="draft-sub">
-          {MODEL_FORMATS.find((format) => format.value === provider)?.hint}
-        </p>
-      </div>
+      <ModelProviderSelect providers={directory.providers} value={provider} onChange={setProvider} loading={directory.loading} error={directory.error} onRetry={directory.retry} />
       <div className="field">
         <label htmlFor="connection-model">模型 ID</label>
         <input
@@ -83,32 +73,20 @@ export function ModelConnectionForm({
           className="input"
           value={modelId}
           maxLength={160}
-          placeholder={
-            provider === "anthropic"
-              ? "例如：claude-sonnet-4-5"
-              : provider === "google"
-                ? "例如：gemini-2.5-flash"
-                : "填写服务提供的模型 ID"
-          }
+          placeholder="填写服务提供的模型 ID"
           onChange={(e) => setModelId(e.target.value)}
         />
       </div>
       <div className="field">
         <label htmlFor="connection-url">
-          API 地址{provider === "openai-compatible" ? "（必填）" : "（可选）"}
+          API 地址{selected?.requiresBaseUrl ? "（必填）" : "（可选）"}
         </label>
         <input
           id="connection-url"
           className="input"
           type="url"
           value={baseUrl}
-          placeholder={
-            provider === "anthropic"
-              ? "留空使用 Anthropic 默认地址"
-              : provider === "google"
-                ? "留空使用 Gemini 默认地址"
-                : "https://api.example.com/v1"
-          }
+          placeholder={selected?.requiresBaseUrl ? "填写服务提供的完整 API 地址" : selected?.defaultBaseUrl ? `留空使用 ${selected.defaultBaseUrl}` : "留空使用供应商默认地址"}
           onChange={(e) => setBaseUrl(e.target.value)}
         />
       </div>
@@ -155,7 +133,7 @@ export function ModelConnectionForm({
         <button
           type="button"
           className="btn btn-primary btn-sm"
-          disabled={saving}
+          disabled={saving || directory.loading || Boolean(directory.error) || !selected || Boolean(selected.unavailableReason)}
           data-action="save-connection"
           onClick={save}
         >

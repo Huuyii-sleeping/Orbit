@@ -608,27 +608,27 @@ describe("mastra/adapters/workflow-runtime-adapter", () => {
       persistenceEnabled: false,
       stageECapabilities: ENABLED_STAGE_E_CAPABILITIES,
     });
-    const started = await port.start({
-      workflow: humanApprovalWorkflow({ deadlineMs: 35, timeoutPolicy: "fail" }),
-      approvalPolicyIds: ["policy-1"],
-      mode: "draft",
-    });
-    const waitingDeadline = Date.now() + 1_000;
-    let waiting = await port.get(started.id);
-    while (waiting?.status === "running" && Date.now() <= waitingDeadline) {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      waiting = await port.get(started.id);
-    }
-    expect(waiting?.status).toBe("waiting");
-    await new Promise((resolve) => setTimeout(resolve, 45));
-
-    await expect(port.get(started.id)).resolves.toMatchObject({
-      status: "failed",
-      error: { code: "APPROVAL_TIMEOUT" },
-    });
-    const replayed = [];
-    for await (const event of port.events({ runId: started.id, sinceId: 0 })) replayed.push(event);
-    expect(replayed.at(-1)).toMatchObject({ type: "run.status", status: "failed" });
+    // 只推进业务时钟；避免全仓并发负载在第一次查询前耗尽 35ms 审批期限。
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const started = await port.start({
+        workflow: humanApprovalWorkflow({ deadlineMs: 35, timeoutPolicy: "fail" }),
+        approvalPolicyIds: ["policy-1"],
+        mode: "draft",
+      });
+      await vi.waitFor(async () => {
+        expect((await port.get(started.id))?.status).toBe("waiting");
+      }, { timeout: 1_000, interval: 5 });
+      clock.mockReturnValue(now + 45);
+      await expect(port.get(started.id)).resolves.toMatchObject({
+        status: "failed",
+        error: { code: "APPROVAL_TIMEOUT" },
+      });
+      const replayed = [];
+      for await (const event of port.events({ runId: started.id, sinceId: 0 })) replayed.push(event);
+      expect(replayed.at(-1)).toMatchObject({ type: "run.status", status: "failed" });
+    } finally { clock.mockRestore(); }
   });
 
   it("reject 决定恢复同一个 Mastra run 并进入 rejected 分支", async () => {

@@ -117,6 +117,7 @@ export class MastraWorkflowAgentNodeExecutor implements WorkflowNodeExecutor {
       agentId: version.agentProfileId,
       agentVersion: version.id,
       modelId: version.modelId,
+      ...(version.outputMode === "native" ? { structuredOutput: { schema: version.outputSchema } } : {}),
       skillBindings: structuredClone(version.skillPolicy.bindings),
       sessionId: stableId("workflow-agent-session", identityParts),
       resourceId: stableId("workflow-resource", [ownerId, context.runId]),

@@ -17,3 +17,6 @@ export type ApprovalDecisionSchema = WorkflowJsonSchema;
 export function isApprovalDecisionAction(value: unknown): value is ApprovalDecisionAction {
   return value === "approve" || value === "reject";
 }
+
+/** 本地单用户工作台的人工决定策略；不承诺组织角色或多人审批权限。 */
+export const LOCAL_MANUAL_APPROVAL_POLICY_ID = "local-manual";

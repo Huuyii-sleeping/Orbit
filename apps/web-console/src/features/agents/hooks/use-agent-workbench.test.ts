@@ -56,3 +56,28 @@ it("取消后晚到的 SSE 和取消前发出的查询不能将试跑恢复为�
     expect(onStatus).not.toHaveBeenCalledWith("running");
   } finally { cleanup(); }
 });
+
+
+it("结构化试跑重试不把不同 child 的原始响应拼接，事件重放不会重复文本", async () => {
+  vi.useFakeTimers(); harness.values = []; harness.refs = [];
+  const run = { id: "retry", workflowId: "w", mode: "draft", status: "running", createdAt: 1, inputs: {}, nodeRuns: {} } as const;
+  harness.api.fetchAgentVersions.mockResolvedValue([]);
+  harness.api.fetchAgentTests.mockResolvedValue([{ configuration: { label: "v1" }, run }]);
+  harness.api.fetchWorkflowRun.mockResolvedValue(run);
+  harness.api.createWorkflowRunEventStream.mockReturnValue({ close: vi.fn() });
+  function render() { harness.cursor = 0; harness.refCursor = 0; harness.effects = []; return useAgentWorkbench("qa", vi.fn()); }
+  render(); harness.effects[0]!(); await Promise.resolve(); await Promise.resolve();
+  render(); const cleanup = harness.effects[1]!() as () => void;
+  try {
+    const { onEvent } = harness.api.createWorkflowRunEventStream.mock.calls.at(-1)![0];
+    const emit = (event: Record<string, unknown>) => onEvent({ runId: "retry", at: 1, nodeId: "agent", ...event });
+    emit({ id: 1, type: "node.input", childRunId: "c1", input: {} });
+    emit({ id: 2, type: "node.output", childRunId: "c1", output: {}, delta: "FIRST" });
+    expect(render().text).toBe("FIRST");
+    emit({ id: 3, type: "node.input", childRunId: "c2", input: {} });
+    emit({ id: 4, type: "node.output", childRunId: "c2", output: {}, delta: "SECOND" });
+    emit({ id: 4, type: "node.output", childRunId: "c2", output: {}, delta: "SECOND" });
+    emit({ id: 5, type: "node.output", childRunId: "c1", output: {}, delta: "LATE" });
+    expect(render().text).toBe("SECOND");
+  } finally { cleanup(); }
+});

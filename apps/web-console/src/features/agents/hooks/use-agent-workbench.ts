@@ -74,6 +74,8 @@ export function useAgentWorkbench(
     if (!runId) return;
     let disposed = false;
     let fetching = false;
+    let activeChildRunId: string | undefined;
+    const delivered = new Set<number>();
     async function refresh() {
       if (fetching || disposed) return;
       fetching = true;
@@ -104,7 +106,12 @@ export function useAgentWorkbench(
     const stream = createWorkflowRunEventStream({
       runId,
       onEvent: (event) => {
-        if (disposed) return;
+        if (disposed || delivered.has(event.id)) return;
+        delivered.add(event.id);
+        if (event.type === "node.input" && event.nodeId === "agent" && event.childRunId && event.childRunId !== activeChildRunId) {
+          activeChildRunId = event.childRunId;
+          setText("");
+        }
         if (terminalRun.current?.id === event.runId && (event.type === "run.status" || event.type === "run.waiting")) return;
         setCurrent((item) =>
           item?.run.id === event.runId
@@ -116,7 +123,7 @@ export function useAgentWorkbench(
         );
         if (event.type === "node.log")
           setLogs((items) => [...items.slice(-199), event.message]);
-        if (event.type === "node.output" && event.delta)
+        if (event.type === "node.output" && event.nodeId === "agent" && event.delta && (!activeChildRunId || event.childRunId === activeChildRunId))
           setText((previous) => previous + event.delta);
         if (event.type === "run.status" && latestRunId.current === event.runId && terminalRun.current?.id !== event.runId)
           statusCallback.current(event.status);

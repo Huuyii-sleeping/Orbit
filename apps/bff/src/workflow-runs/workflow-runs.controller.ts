@@ -55,6 +55,11 @@ export class WorkflowRunsController {
     return respond(res, 200, () => this.service.resume(id, body));
   }
 
+  @Get(":id/definition")
+  definition(@Param("id") id: string, @Res() res: ServerResponse): Promise<void> {
+    return respond(res, 200, async () => this.service.definition(id));
+  }
+
   @Get(":id")
   get(@Param("id") id: string, @Res() res: ServerResponse): Promise<void> {
     return respond(res, 200, () => this.service.get(id));

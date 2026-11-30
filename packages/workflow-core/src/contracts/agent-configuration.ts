@@ -1,15 +1,20 @@
 import type { AgentOutputSchema } from "./nodes.js";
 
+/** 输出约束方式：prompt 兼容提示词，native 使用 Mastra 结构化输出，协议能力由供应商决定。 */
+export type AgentOutputMode = "prompt" | "native";
+
 /** Agent 草稿可编辑、发布时固定的运行配置；空 modelId 使用系统模型策略。 */
 export type AgentConfiguration = {
   modelId: string;
   allowedToolIds: string[];
   outputSchema: AgentOutputSchema;
+  outputMode?: AgentOutputMode;
 };
 
 /** 旧草稿与新建 Agent 的默认配置。 */
 export const DEFAULT_AGENT_CONFIGURATION: AgentConfiguration = {
   modelId: "",
+  outputMode: "prompt",
   allowedToolIds: [],
   outputSchema: {
     type: "object",
@@ -125,6 +130,9 @@ export function normalizeAgentConfiguration(
   const modelId = value.modelId ?? "";
   if (typeof modelId !== "string" || modelId.length > 160)
     throw new AgentConfigurationError("模型 ID 必须是不超过 160 字符的文本。");
+  const outputMode = value.outputMode ?? "prompt";
+  if (outputMode !== "prompt" && outputMode !== "native")
+    throw new AgentConfigurationError("输出约束方式必须是 prompt 或 native。");
   const tools = value.allowedToolIds ?? [];
   if (
     !Array.isArray(tools) ||
@@ -140,6 +148,7 @@ export function normalizeAgentConfiguration(
     throw new AgentConfigurationError("输出格式的根类型必须是 object。");
   return {
     modelId: modelId.trim(),
+    outputMode,
     allowedToolIds: [...new Set(tools.map((id: string) => id.trim()))],
     outputSchema: structuredClone(schema) as AgentOutputSchema,
   };

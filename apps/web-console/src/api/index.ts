@@ -94,6 +94,8 @@ export {
   deleteSopDraftRemote,
   publishSopDraft,
   fetchSopVersions,
+  fetchSopVersion,
+  fetchWorkflowRunDefinition,
   createDraftFromSopVersion,
   previewSopImport,
   importSopDraft,

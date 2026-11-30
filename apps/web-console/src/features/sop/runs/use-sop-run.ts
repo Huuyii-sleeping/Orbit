@@ -1,10 +1,17 @@
 import { getErrorMessage } from "../../../lib/errors/error-factory";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isTerminalWorkflowRunStatus, type WorkflowDraft, type WorkflowRunMode, type WorkflowRunSnapshot, type WorkflowRuntimeEvent } from "@orbit/workflow-core";
-import { cancelWorkflowRun, createWorkflowRunEventStream, fetchSopVersions, fetchWorkflowRun, fetchWorkflowRuns, resumeWorkflowRun, startWorkflowRun, type SopVersionSummary } from "../../../api/index";
+import { isTerminalWorkflowRunStatus, type WorkflowDraft, type WorkflowRunMode, type WorkflowRunSnapshot, type WorkflowRuntimeEvent, type WorkflowVersion } from "@orbit/workflow-core";
+import { cancelWorkflowRun, createWorkflowRunEventStream, fetchSopVersions, fetchSopVersion, fetchWorkflowRunDefinition, fetchWorkflowRun, fetchWorkflowRuns, resumeWorkflowRun, startWorkflowRun, type SopVersionSummary } from "../../../api/index";
 import { appendWorkflowRuntimeEvent, applyWorkflowRuntimeEvent } from "./run-state";
 
 export type SopRunPhase = "idle" | "preparing" | "starting" | "running" | "terminal" | "error";
+
+function versionDraft(version: WorkflowVersion): WorkflowDraft {
+  return { schemaVersion: version.schemaVersion, id: version.workflowId,
+    name: String(version.metadata?.name ?? `v${version.version}`), summary: String(version.metadata?.summary ?? ""),
+    revision: version.version, createdAt: version.createdAt, updatedAt: version.createdAt,
+    nodes: version.nodes, edges: version.edges, metadata: version.metadata };
+}
 
 /** SOP 运行控制：服务端历史、SSE 与查询共同观察同一个 Runtime run。 */
 export function useSopRun(input: {
@@ -18,6 +25,8 @@ export function useSopRun(input: {
   const [run, setRun] = useState<WorkflowRunSnapshot | null>(null);
   const [events, setEvents] = useState<WorkflowRuntimeEvent[]>([]);
   const [versions, setVersions] = useState<SopVersionSummary[]>([]);
+  const [definition, setDefinition] = useState<WorkflowDraft | null>(null);
+  const [versionId, setVersionId] = useState("");
   const [history, setHistory] = useState<WorkflowRunSnapshot[]>([]);
   const [message, setMessage] = useState("");
   const [decisionPending, setDecisionPending] = useState(false);
@@ -86,23 +95,51 @@ export function useSopRun(input: {
     const epoch = ++generation.current;
     input.onReset();
     setOpen(true); setMode(nextMode); setRun(null); setEvents([]); setMessage(""); setDecisionPending(false);
+    setDefinition(nextMode === "production" ? null : input.draft());
+    setVersionId("");
     if (nextMode !== "production") { setPhase("idle"); return; }
     setPhase("preparing");
     try {
       const items = await fetchSopVersions(input.draft().id);
       if (epoch !== generation.current) return;
-      setVersions(items); setPhase("idle");
+      setVersions(items);
+      const first = items[0];
+      if (first) {
+        const version = await fetchSopVersion(input.draft().id, first.id);
+        if (epoch !== generation.current) return;
+        setVersionId(first.id);
+        setDefinition(versionDraft(version));
+      }
+      setPhase("idle");
     } catch (error) {
       if (epoch !== generation.current) return;
       setPhase("error"); setMessage(getErrorMessage(error));
     }
   }, [input]);
 
+  const selectVersion = useCallback(async (id: string) => {
+    const epoch = ++generation.current;
+    input.onReset(); setRun(null); setEvents([]); setMessage(""); setDefinition(null); setVersionId(id);
+    if (!id) { setPhase("idle"); return; }
+    setPhase("preparing");
+    try {
+      const version = await fetchSopVersion(workflowId, id);
+      if (epoch !== generation.current) return;
+      setDefinition(versionDraft(version)); setPhase("idle");
+    } catch (error) {
+      if (epoch !== generation.current) return;
+      setPhase("error"); setMessage(getErrorMessage(error));
+    }
+  }, [input, workflowId]);
+
   const start = useCallback(async (options: { inputs: Record<string, unknown>; nodeInputs: Record<string, unknown>; targetNodeId?: string; versionId?: string }) => {
     const epoch = ++generation.current;
     input.onReset(); setRun(null); setEvents([]); setMessage(""); setDecisionPending(false); setPhase("starting");
     try {
-      const draft = input.draft();
+      // 始终执行只读预览中的定义；返回编辑后需重新准备草稿运行。
+      const draft = definition;
+      if (!draft) throw new Error("缺少本次运行的流程快照，请重新选择运行方式。");
+      setDefinition(draft);
       const started = await startWorkflowRun({ workflowId: draft.id, mode, versionId: options.versionId, draft: mode === "production" ? undefined : draft, inputs: options.inputs, targetNodeId: options.targetNodeId, nodeInputs: options.nodeInputs });
       if (epoch !== generation.current) return;
       setRun(started); setPhase(isTerminalWorkflowRunStatus(started.status) ? "terminal" : "running");
@@ -110,16 +147,19 @@ export function useSopRun(input: {
       if (epoch !== generation.current) return;
       setPhase("error"); setMessage(getErrorMessage(error));
     }
-  }, [input, mode]);
+  }, [input, mode, definition]);
 
   const selectHistory = useCallback(async (id: string) => {
     const epoch = ++generation.current;
-    input.onReset(); setRun(null); setEvents([]); setMessage(""); setDecisionPending(false); setPhase("preparing");
+    input.onReset(); setRun(null); setDefinition(null); setEvents([]); setMessage(""); setDecisionPending(false); setPhase("preparing");
     try {
       const snapshot = await fetchWorkflowRun(id);
+      const savedDefinition = await fetchWorkflowRunDefinition(id);
       const published = snapshot.mode === "production" ? await fetchSopVersions(snapshot.workflowId) : undefined;
       if (epoch !== generation.current) return;
       if (published) setVersions(published);
+      setDefinition(savedDefinition); setVersionId(snapshot.versionId ?? "");
+      if (!savedDefinition) setMessage("这条旧记录没有流程快照，仅显示运行结果；请重新打开草稿或选择发布版本后运行。");
       if (isTerminalWorkflowRunStatus(snapshot.status)) terminalRun.current = snapshot;
       setMode(snapshot.mode); setRun(snapshot); setPhase(isTerminalWorkflowRunStatus(snapshot.status) ? "terminal" : "running");
     } catch (error) {
@@ -154,5 +194,5 @@ export function useSopRun(input: {
     finally { if (epoch === generation.current) setDecisionPending(false); }
   }, [run]);
 
-  return { open, mode, phase, run, events, versions, history, message, decisionPending, prepare, start, cancel, resume, selectHistory, close: () => setOpen(false), show: () => setOpen(true) };
+  return { open, mode, phase, run, events, versions, versionId, selectVersion, definition, history, message, decisionPending, prepare, start, cancel, resume, selectHistory, close: () => setOpen(false), show: () => setOpen(true) };
 }

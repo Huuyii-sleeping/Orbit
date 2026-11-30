@@ -30,4 +30,15 @@ describe("AgentVersionService", () => {
     expect(first.instructions).toEqual(["分析并引用证据"]);
     expect(second.contentHash).not.toBe(first.contentHash);
   });
+  it("输出方式随版本固定且参与哈希，旧模式不追加版本字段", async () => {
+    const { service, profile } = setup();
+    const prompt = await service.publish(profile.id, {});
+    expect(prompt.outputMode).toBeUndefined();
+    profile.configuration!.outputMode = "native";
+    const native = await service.publish(profile.id, {});
+    expect(native.outputMode).toBe("native");
+    expect(native.contentHash).not.toBe(prompt.contentHash);
+    expect(prompt.outputMode).toBeUndefined();
+    expect((await service.draftSnapshot(profile.id)).outputMode).toBe("native");
+  });
 });

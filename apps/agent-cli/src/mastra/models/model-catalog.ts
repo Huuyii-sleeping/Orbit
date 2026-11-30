@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { getProviderConfig, type ProviderConfig } from "@mastra/core/llm";
+import { getProviderConfig, PROVIDER_REGISTRY, type ProviderConfig } from "@mastra/core/llm";
+import type { ModelProviderSummary } from "@orbit/runtime-contracts";
 import { loadModelConfig } from "../../config/model-config.js";
 import { ModelConnectionStore, ModelConnectionError, parseModelConnection } from "../../services/model-connection-store.js";
 
@@ -26,6 +27,24 @@ export class ModelCatalog {
   /** 返回工作台可选模型，不暴露密钥和部署配置中的凭据。 */
   listConnections() {
     return { connections: this.connections.list(), deletedConnections: this.connections.list(true), configuredModels: Object.keys(this.settings.models), defaultModel: this.env.MODEL_ID?.trim() ?? "" };
+  }
+
+  /** 读取框架随版本发布的公开目录，不联网刷新，也不读取凭据。 */
+  listProviders(): ModelProviderSummary[] {
+    const providers = Object.entries(PROVIDER_REGISTRY).map(([id, config]) => ({
+      id,
+      name: config.name,
+      defaultBaseUrl: config.url?.includes("${") ? undefined : config.url,
+      requiresBaseUrl: Boolean(config.url?.includes("${")),
+      unavailableReason: config.gateway !== "models.dev" ? "当前 Runtime 尚未接入此供应商的专用 Gateway。" : undefined,
+    })).sort((a, b) => a.name.localeCompare(b.name, "en") || a.id.localeCompare(b.id, "en"));
+    return [...providers, {
+      id: "openai-compatible",
+      name: "其他服务 · OpenAI 兼容",
+      defaultBaseUrl: undefined,
+      requiresBaseUrl: true,
+      unavailableReason: undefined,
+    }];
   }
 
   /** 连接保存后立即可用，参数校验沿用 Mastra 内置协议配置。 */
@@ -66,6 +85,8 @@ export class ModelCatalog {
     let native: ProviderConfig;
     try { native = this.providerConfig(parsed.provider, parsed.baseUrl); }
     catch { throw new ModelConnectionError("请选择有效的供应商；兼容服务需要填写 API 地址。"); }
+    if (native.gateway !== "models.dev") throw new ModelConnectionError("当前 Runtime 尚未接入此供应商的专用 Gateway。");
+    if (native.url?.includes("${")) throw new ModelConnectionError("请填写包含账户信息的完整 API 地址，不要保留地址占位符。");
     const environmentKey = [native.apiKeyEnvVar].flat().some((key) => this.env[key]?.trim());
     if (parsed.provider !== "openai-compatible" && !parsed.apiKey && !environmentKey)
       throw new ModelConnectionError("请填写 API Key。");

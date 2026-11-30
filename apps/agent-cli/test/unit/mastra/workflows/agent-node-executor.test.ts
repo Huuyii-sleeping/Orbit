@@ -304,3 +304,19 @@ describe("mastra/workflows/agent-node-executor", () => {
     });
   });
 });
+
+
+it("固定 AgentVersion 输出方式传入 Runtime，prompt 版本保持普通文本路径", async () => {
+  const final: AgentRuntimeEvent = { id: 1, runId: "child", at: 1, type: "run.final", result: {
+    id: "child", status: "succeeded", createdAt: 1, sessionId: "s", resourceId: "r", threadId: "t",
+    binding: { backend: "mastra", adapterVersion: "test" }, text: '{"text":"ok"}', toolExecutions: [],
+  } };
+  const port = runtime([final]);
+  const native = { ...version, outputMode: "native" as const };
+  const executor = new MastraWorkflowAgentNodeExecutor({ runtime: port, resolveVersion: () => native });
+  await executor.execute(context());
+  expect(port.stream).toHaveBeenCalledWith(expect.objectContaining({ structuredOutput: { schema: version.outputSchema } }));
+  const promptPort = runtime([final]);
+  await new MastraWorkflowAgentNodeExecutor({ runtime: promptPort, resolveVersion: () => version }).execute(context());
+  expect(vi.mocked(promptPort.stream).mock.calls[0][0].structuredOutput).toBeUndefined();
+});

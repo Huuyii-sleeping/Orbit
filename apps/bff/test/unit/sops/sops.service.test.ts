@@ -44,6 +44,25 @@ afterEach(async () => {
 });
 
 describe("SopsService", () => {
+  it("本地人工审批可校验和发布，未知策略明确阻断", async () => {
+    const { database, service } = await setup();
+    try {
+      const source = createTestDraft("local-approval-publish");
+      const definition = builtinNodeRegistry.get("human-approval")!;
+      const config = { ...definition.createDefaultConfig(), policyId: "local-manual" };
+      const approval = { kind: "builtin" as const, id: "approval", type: "human-approval" as const, version: definition.version, label: "审批", position: { x: 0, y: 0 }, config, ports: definition.createPorts(config) };
+      const draft = { ...source, nodes: [source.nodes[0]!, approval, source.nodes[1]!], edges: [
+        { id: "s-a", source: { nodeId: "start", portId: "out" }, target: { nodeId: "approval", portId: "in" } },
+        { id: "a-e", source: { nodeId: "approval", portId: "approved" }, target: { nodeId: "end", portId: "in" } },
+      ] };
+      expect(service.previewImport(draft).publishable).toBe(true);
+      service.createDraft(draft);
+      await expect(service.publish(draft.id, { expectedRevision: 0 })).resolves.toMatchObject({ workflowId: draft.id });
+      const unknown = { ...draft, nodes: [source.nodes[0]!, { ...approval, config: { ...config, policyId: "unknown-policy" } }, source.nodes[1]!] };
+      expect(service.previewImport(unknown).diagnostics).toContainEqual(expect.objectContaining({ code: "approval.policy-missing" }));
+    } finally { database.onModuleDestroy(); }
+  });
+
   it("允许保存阶段 E 草稿，但按单项 capability 阻止生产发布", async () => {
     const { database, service } = await setup(CLOSED_STAGE_E_CAPABILITIES);
     try {

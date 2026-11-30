@@ -1,6 +1,7 @@
 @import "./free-canvas-layout.css";
 @import "./free-canvas-panels.css";
 @import "./free-canvas-nodes.css";
+@import "./run-console.css";
 
 @media (max-width: 760px) {
   .compact-console .sop-free-canvas .sop-document-bar {

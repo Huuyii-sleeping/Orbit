@@ -7,6 +7,7 @@ import {
   normalizeWorkflowDraft,
   stableSerialize,
   validateWorkflowDraft,
+  LOCAL_MANUAL_APPROVAL_POLICY_ID,
   type WorkflowDraft,
   type WorkflowDraftValidation,
   type WorkflowStageECapabilityRegistry,
@@ -85,6 +86,8 @@ export class SopsService {
         resolvePublishedVersion: (workflowId, versionId) => this.repository.getVersion(workflowId, versionId) ?? undefined,
       },
       stageECapabilities: this.stageECapabilities,
+      // 当前只开放本地 run 内人工决定，不把任意策略 ID 当成已配置策略。
+      approvalPolicies: { hasPolicy: (id) => id === LOCAL_MANUAL_APPROVAL_POLICY_ID },
     });
   }
 

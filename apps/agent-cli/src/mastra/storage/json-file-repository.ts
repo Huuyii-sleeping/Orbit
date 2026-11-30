@@ -1,8 +1,11 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 
 /** 为小型运行控制面状态提供串行、原子 JSON 文件读写。 */
 export class JsonFileRepository<T> {
+  // Agent 和 Workflow 可持有同文件的不同仓库实例；写队列必须按文件共享。
+  private static readonly writes = new Map<string, Promise<void>>();
   private value: T | null = null;
   private pending: Promise<void> = Promise.resolve();
 
@@ -13,35 +16,45 @@ export class JsonFileRepository<T> {
   ) {}
 
   async read(): Promise<T> {
-    if (this.value !== null) return structuredClone(this.value);
     if (!this.persistenceEnabled) {
-      this.value = this.initialValue();
+      this.value ??= this.initialValue();
       return structuredClone(this.value);
     }
-    const raw = await readFile(this.filePath, "utf8").catch(() => "");
-    this.value = raw.trim() ? JSON.parse(raw) as T : this.initialValue();
-    return structuredClone(this.value);
+    // 持久化状态每次读取最新文件，避免另一实例写入后仍使用过期缓存。
+    const raw = await readFile(this.filePath, "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return "";
+      throw error;
+    });
+    return raw.trim() ? JSON.parse(raw) as T : this.initialValue();
   }
 
   async update(mutator: (value: T) => void): Promise<T> {
     let result: T | null = null;
-    const operation = this.pending.catch(() => undefined).then(async () => {
+    const key = path.resolve(this.filePath);
+    const previous = this.persistenceEnabled ? JsonFileRepository.writes.get(key) : this.pending;
+    const operation = (previous ?? Promise.resolve()).catch(() => undefined).then(async () => {
       const current = await this.read();
       mutator(current);
       if (this.persistenceEnabled) await this.write(current);
-      this.value = structuredClone(current);
+      if (!this.persistenceEnabled) this.value = structuredClone(current);
       result = structuredClone(current);
     });
     this.pending = operation;
-    await operation;
+    if (this.persistenceEnabled) JsonFileRepository.writes.set(key, operation);
+    try { await operation; }
+    finally {
+      if (JsonFileRepository.writes.get(key) === operation) JsonFileRepository.writes.delete(key);
+    }
     return result as T;
   }
 
   private async write(value: T): Promise<void> {
     await mkdir(path.dirname(this.filePath), { recursive: true });
-    const temp = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-    await rm(this.filePath, { force: true }).catch(() => undefined);
-    await rename(temp, this.filePath);
+    const temp = `${this.filePath}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+      // 同目录 rename 原子替换，不能先删除目标，否则崩溃会留下空档。
+      await rename(temp, this.filePath);
+    } finally { await rm(temp, { force: true }); }
   }
 }

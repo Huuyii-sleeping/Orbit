@@ -139,3 +139,16 @@ describe("SqliteWorkflowRunsRepository", () => {
     }
   });
 });
+
+
+it("运行定义首次保存后不可被查询更新覆盖，重建 repository 仍可读取", async () => {
+  const { database, repository } = await createRepository();
+  try {
+    const run = queuedRun();
+    const definition = { schemaVersion: 2 as const, id: run.workflowId, name: "执行时草稿", summary: "", revision: 1, createdAt: 1, updatedAt: 1, nodes: [], edges: [] };
+    repository.saveRun(run, definition);
+    repository.saveRun({ ...run, status: "running" });
+    repository.saveRun({ ...run, status: "running" }, { ...definition, name: "被编辑的草稿" });
+    expect(new SqliteWorkflowRunsRepository(database, { now: () => 50 }).getDefinition(run.id)).toEqual(definition);
+  } finally { database.onModuleDestroy(); }
+});

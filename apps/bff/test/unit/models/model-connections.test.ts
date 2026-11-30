@@ -5,6 +5,21 @@ import { ModelsModule } from "../../../src/models/models.module.js";
 import { RuntimeModule } from "../../../src/runtime-connection/runtime.module.js";
 
 describe("模型配置 BFF 入口", () => {
+  it("从 Agent 服务读取供应商目录，保持上游故障可见", async () => {
+    const providers = [{ id: "deepseek", name: "DeepSeek", requiresBaseUrl: false }];
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ ok: true, providers })).mockResolvedValueOnce(Response.json({ ok: false, error: { message: "directory unavailable" } }, { status: 503 }));
+    const app = await NestFactory.create(ModelsModule.register(RuntimeModule.register({ agentBaseUrl: "http://127.0.0.1:9999", fetchImpl })), { logger: false, abortOnError: false });
+    try {
+      await app.listen(0, "127.0.0.1");
+      const url = `${await app.getUrl()}/api/model-connections/providers`;
+      expect(await (await fetch(url)).json()).toEqual({ ok: true, providers });
+      expect(fetchImpl).toHaveBeenLastCalledWith(new URL("http://127.0.0.1:9999/model-connections/providers"), expect.objectContaining({ method: "GET" }));
+      const failed = await fetch(url);
+      expect(failed.status).toBe(503);
+      expect(await failed.text()).toContain("directory unavailable");
+    } finally { await app.close(); }
+  });
+
   it("转发删除与恢复方法、路径和修订基线，保留上游错误", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
       const body = JSON.parse(String(init?.body));

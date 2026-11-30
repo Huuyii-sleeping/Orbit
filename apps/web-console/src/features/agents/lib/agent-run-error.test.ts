@@ -33,3 +33,9 @@ describe("Agent 运行错误提示", () => {
     expect(agentRunErrorMessage("Unrecognized provider error")).toBe("Unrecognized provider error");
   });
 });
+
+
+it("结构化模式拒绝与 schema 错误说明手动切换，不宣称自动降级", () => {
+  expect(agentRunErrorMessage("response_format json_schema is not supported")).toContain("不支持");
+  expect(agentRunErrorMessage("Structured output validation failed")).toContain("不会自动降级");
+});

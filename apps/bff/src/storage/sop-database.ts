@@ -14,7 +14,7 @@ export type SopDatabaseOptions = {
   requireTenantContext?: boolean;
 };
 
-const latestMigrationVersion = 7;
+const latestMigrationVersion = 8;
 
 function readPragmaValue(row: unknown, key: string): string {
   if (!row || typeof row !== "object") return "";
@@ -107,7 +107,7 @@ export class SopDatabase implements OnModuleDestroy {
         "select id, revision, schema_version, name, summary, content_json, created_at, updated_at from sop_drafts limit 0",
         "select id, workflow_id, version, schema_version, content_hash, created_by, release_notes, content_json, created_at from sop_versions limit 0",
         "select id, version, name, summary, source_workflow_id, source_version_id, parameter_schema_json, content_json, created_at, updated_at from sop_templates limit 0",
-        "select id, workflow_id, version_id, content_hash, mode, status, input_json, output_json, error_json, node_instances_json, child_runs_json, waiting_json, created_at, started_at, finished_at from workflow_runs limit 0",
+        "select id, workflow_id, version_id, content_hash, mode, status, input_json, output_json, error_json, node_instances_json, child_runs_json, waiting_json, definition_json, created_at, started_at, finished_at from workflow_runs limit 0",
         "select run_id, node_id, status, attempt, input_json, output_json, error_json, started_at, finished_at, duration_ms from workflow_node_runs limit 0",
         "select run_id, event_id, type, event_json, created_at from workflow_events limit 0",
         "select id, agent_profile_id, version, content_hash, name, description, snapshot_json, created_by, release_notes, created_at from agent_versions limit 0",
@@ -391,6 +391,12 @@ export class SopDatabase implements OnModuleDestroy {
             begin select raise(abort, 'agent_versions is immutable'); end;
         `);
         database.prepare("insert into schema_migrations(version, applied_at) values (?, ?)").run(7, Date.now());
+      })();
+    }
+    if (current.version < 8) {
+      database.transaction(() => {
+        database.exec("alter table workflow_runs add column definition_json text");
+        database.prepare("insert into schema_migrations(version, applied_at) values (?, ?)").run(8, Date.now());
       })();
     }
     const after = database.prepare("select coalesce(max(version), 0) as version from schema_migrations").get() as { version: number };

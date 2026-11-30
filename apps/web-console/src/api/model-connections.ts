@@ -1,7 +1,14 @@
-import type { ModelConnectionLifecycleInput, ModelConnectionCatalog, ModelConnectionInput, ModelConnectionUpdate, ModelConnectionSummary } from "@orbit/runtime-contracts";
+import type { ModelConnectionLifecycleInput, ModelConnectionCatalog, ModelConnectionInput, ModelConnectionUpdate, ModelConnectionSummary, ModelProviderSummary } from "@orbit/runtime-contracts";
 import { jsonRequest, requestJson } from "./client";
 
-export type { ModelConnectionCatalog, ModelConnectionInput, ModelConnectionUpdate, ModelConnectionSummary };
+export type { ModelConnectionCatalog, ModelConnectionInput, ModelConnectionUpdate, ModelConnectionSummary, ModelProviderSummary };
+
+/** 接入目录由 Agent 端框架提供，Web 不维护供应商或协议映射。 */
+export async function fetchModelProviders() {
+  const result = await requestJson<{ providers: ModelProviderSummary[] }>("/api/model-connections/providers");
+  if (!Array.isArray(result.providers) || !result.providers.length) throw new Error("供应商目录为空，请检查 Agent 服务版本。");
+  return result.providers;
+}
 
 /** 读取无凭据的模型目录，供设置和 Agent 选择器共用。 */
 export function fetchModelConnections() {

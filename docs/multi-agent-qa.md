@@ -219,3 +219,165 @@ git diff --check
 初次全仓验收时新增双层 foreach 用例超过测试 fixture 的 10 秒等待时限；另一次与构建、全仓测试同时施压时，本地供应商端点出现过 `ECONNRESET`。测试端点原默认空闲连接回收为 5 秒，现保留连接 60 秒，清理仍关闭全部连接；嵌套用例独立等待上限 30 秒、总时限 40 秒。未修改生产重试/降级策略，也没有放宽既有 release-window 的单批性能门槛、请求数和业务正确性断言。
 
 双层原生 foreach 的额外耗时仍需优化：三轮独立实测约 4.57–4.59 秒，全仓测试同机负载下约 9.18 秒；该结果不构成性能改善承诺。普通顶层并行、串行及失败/取消语义已通过本轮验收。fail-fast、活动分支跨进程续跑和云模型业务质量的原有验收边界继续保留。
+
+
+## 前端运行展示修复（2026-11-29）
+
+本轮处理运行展示 CR 的五个问题：发布版与草稿混用、并行父节点提前显示成功、循环实例与重试 Trace 混用、选节点清空输入、浅色主题结果对比度不足。
+
+- BFF 在启动时保存不可替换的流程定义，SQLite 迁移至 v8；查询、事件和取消更新不会覆盖定义。新增 `GET /api/workflow-runs/:id/definition`，旧生产记录可从固定版本还原，缺少快照的旧草稿记录明确提示并禁用重跑。
+- 发布版输入与只读预览读取所选完整版本；历史重跑沿用启动定义。编辑草稿单独保留，预览内禁止删除、拖动、连线与编辑快捷键。
+- 画布消费共享运行快照，分支实例完成不会覆盖父容器的活动状态。控制台与画布上下分区，支持只读预览定位和容器导航。
+- Trace 以节点、实例和 attempt 区分，输入、输出、错误、日志和 child 固定版本分别匹配。Agent 的 input 事件先于 running 事件时，按 child identity 归属正确尝试。
+- 输入按流程、模式、版本和契约保存，切换节点与刷新目录不重置，历史选择恢复原输入。结果和状态使用工作台主题变量。
+
+验证包括 Web 运行领域回归（17 项）、BFF 定义持久化/重建与 API smoke。全仓构建通过；最终全仓测试 1,036 项通过（Agent 629、BFF 109、Web 209、workflow-core 63、runtime-contracts 5、service-auth 10、Skill Registry 11）。浏览器使用正式 `SopCanvasShell`、运行控制台和只读画布，配隔离的 API/SSE 夹具：验证 v1/v2 的条件及输入切换、切回保留输入、选择节点与 Backspace 不修改快照、历史失败/成功实例切换、返回草稿仍保留原条件，以及 785px 窄屏和深浅主题。浏览器控制台无 error。临时夹具和服务已清理，未调用付费模型，未改用户数据。
+
+```bash
+pnpm build
+pnpm test
+pnpm --filter agent-web-console test src/features/sop/runs
+pnpm --filter agent-bff test
+pnpm check:structure
+pnpm check:workflow-boundaries
+git diff --check
+```
+
+本机截图 `/tmp/orbit-run-preview-light.jpg`、`/tmp/orbit-run-preview-dark.jpg` 仅用于验证，不提交。旧草稿运行缺少的历史定义不能事后可靠重建，这是兼容边界，不以当前草稿代替。
+
+
+## 阶段 C：Mastra 结构化输出（2026-11-29）
+
+### 产品与执行边界
+
+Agent 高级输出配置可以选择 `outputMode=prompt`（缺省兼容模式）或 `native`（界面名为 Mastra 结构化输出）。发布和草稿试跑固定该设置；已发布的 prompt 版本不追加字段，保留原有内容哈希语义。Runtime command 仅在显式结构化模式携带 Schema，Mastra resolver 使用框架的 `structuredOutput`、`toStandardSchema`，从最终 `object` 序列化产品结果，不新建协议 Adapter 或额外整理 Agent。SOP Agent executor 继续执行发布版本的输出校验。
+
+不同协议的实际请求并不相同：测试端点观察到 OpenAI 兼容的 `response_format.json_schema`、OpenAI Responses 的 `text.format`、Google 的 `generationConfig.responseSchema`；本轮 Anthropic 测试模型通过 SDK 的受约束 `json` 工具输出，DeepSeek 使用 `json_object` 模式。后二者不能等同于模型端严格 Schema 校验。框架内部 json 工具不出现在产品业务工具日志中。供应商拒绝格式或最终缺失 object 时明确失败；不自动改成 prompt 或补发格式修复请求。Workflow 节点原有的失败重试依然生效，每次使用独立 child identity。
+
+### 回归证据
+
+| 范围 | 覆盖 |
+| --- | --- |
+| 9 项协议与 Agent smoke | 5 种协议各做 generate / stream；工具循环两种调用方式；400 格式拒绝仅 1 次请求；无效 schema 失败；取消与后续恢复；同 Agent 交替模式不污染 |
+| 5 项结构化协作 smoke | 三 Agent 串行结构化交接（含 0 / false / 空数组）；条件 true / false；collect 混合模式部分失败与错误汇总；失败重试不同 child；并行取消后再次运行 |
+| 配置 / 版本 / Web 回归 | 旧配置默认、非法模式拒绝；版本哈希区分策略；BFF 试跑与版本持久化；保存/读取不丢策略；UI 选择及提示；重试原始响应不跨 child 拼接、重放不重复 |
+| 完整服务栈与浏览器 | 隔离 Web/BFF/Agent + 本地供应商端点；草稿改为 prompt 后 v1 仍显示并执行 native；合法结果成功，错误字段失败后可再次成功；刷新保留配置；785px 窄屏可操作，无横向溢出；深浅主题可读，控制台无 error |
+
+浏览器验收仅调用本地模型模拟端点，测试数据与凭据存放独立临时目录，未修改用户原始数据。额外修复独立试跑将多次失败尝试的 delta 拼在一起的问题：以新 child 的 input 事件重置当前响应，忽略前次 child 的迟到输出并按事件 ID 去重。截图 `/tmp/orbit-c-output-success.jpg`、`/tmp/orbit-c-output-failure.jpg`、`/tmp/orbit-c-output-config-785.jpg`，去敏运行身份 `/tmp/orbit-c-output-browser-evidence.json`，均不纳入提交。隔离服务和工作区已清理。
+
+```bash
+pnpm build
+pnpm test
+pnpm --filter agent-cli exec vitest run test/smoke/structured-output-runtime.test.ts test/smoke/structured-output-collaboration.test.ts test/smoke/multi-agent-matrix.test.ts test/smoke/collaboration-agent-acceptance.test.ts test/smoke/collaboration-edge-cases.test.ts --no-cache --maxWorkers=2 --minWorkers=1
+pnpm check:structure
+pnpm check:workflow-boundaries
+git diff --check
+```
+
+最终全仓构建通过，全仓 1,057 项通过：Agent 644、BFF 110、Web 212、workflow-core 65、runtime-contracts 5、service-auth 10、Skill Registry 11。独立交叉 58 项全部通过。日志 `/tmp/orbit-c-output-build-final.log`、`/tmp/orbit-c-output-final-all.log`、`/tmp/orbit-c-output-cross.log`。初始红测证明原路径未下发格式、结构化无效结果不能按配置阻止；框架差异实测后修正 Anthropic fixture 以回应真实请求中的 json 工具，没有自建供应商转换。
+
+本轮完成结构化输出策略的本地协议与产品链路验证；不代表任意云端模型的格式能力和业务质量已通过。token 汇总观测、fail-fast、活动分支跨进程恢复和 SaaS 业务开放仍未在此轮完成。
+
+
+## 阶段 C：真实 DeepSeek 验收（2026-11-29）
+
+按用户要求实际调用当前账户的 `deepseek-flash`。服务端配置从现有有效连接只读复制至隔离临时目录，启动真实 BFF / Agent / Mastra，通过产品 API 创建 Agent 草稿、固定版本、发布 SOP 并执行；凭据不写入报告或版本库。用户现有连接、Agent、工作流及运行记录未修改。
+
+### 首要发现：连接格式决定结构化输出能力
+
+现有连接为 `provider=openai-compatible`，地址 `https://api.deepseek.com`。其默认 prompt 兼容模式实测通过（run `a3313903-6eab-4ece-96e2-3ea707ec485c`，约 3.29 秒）。显式使用 Mastra 结构化输出时，通用兼容 SDK 下发 `json_schema`，上游明确拒绝：`This response_format type is unavailable now`（代表 run `3e6a5295-5423-4c3c-a22c-f2e029915f77`）。这是格式能力问题，不能据此判定余额不足，也不能标记该连接的结构化模式通过。
+
+在隔离环境显式新建 `provider=deepseek`、相同模型与密钥的连接后，Mastra 内置 DeepSeek SDK 使用 JSON 模式；单 Agent 结构化探针通过（run `4defaddb-69bf-4abd-ae98-a5a6adba08a4`）。没有修改原连接，没有静默切换或自动降级。以下结构化协作均使用这个显式原生连接。
+
+### 业务验收结果
+
+| 场景 | 结果与检查 | run ID / 实测等待 |
+| --- | --- | --- |
+| 独立翻译 | 保留 Orbit、120、2025、12%，仅按翻译职责输出 | `cccbd0d0-65f0-4bd9-a94a-a2f213d5408a` / 约 1.65 秒 |
+| 发布版三 Agent 串行 | 翻译 → 审校 → 报告；审校 approved=true、issues=[]；报告保留正确数字，3 个独立 child 成功 | `87c9ed40-0210-473d-8991-edbf9a822b78` / 约 13.18 秒 |
+| 条件通过 | 正确译文命中 true，修订节点 skipped，只执行审校和报告 | `379c17b9-5dc5-49c6-9f2c-13ca3ac33a80` / 约 1.65 秒 |
+| 条件不通过 | 120 故意译为 12，模型指出数字错误，命中 false 并运行修订；最终报告为 120 | `1b16a258-1ea8-4856-9edd-d2d7febd07e5` / 约 4.58 秒 |
+| 异构并行 | 数字、术语、遗漏 3 个 Agent 同时执行后汇总；报告包含全部 3 个分支，并指出 120→12、错误率下降 12% 被遗漏 | `43a5e4e0-8456-4008-9338-e4e626137ca8` / 约 9.24 秒 |
+
+并行节点记录显示三分支在相邻 1ms 内进入 running，运行时间区间重叠；父容器等待分支结束后完成，汇总报告随后结束。耗时为测试端从启动响应至终态的观察值，不能作为稳定性能承诺。
+
+第一次串行测试草稿引用未声明的嵌套输入字段，发布门禁以 `variable.unavailable` 拦截；修正为整个 payload 的合法引用后发布通过。另一次测试驱动的本地查询发生 `fetch failed`，该轮串行未计入通过结论；驱动改为查询连接隔离及只读查询重试后，使用新 run 完整复验，未修改生产模型重试或超时策略。
+
+**当轮剩余问题（后续已补齐入口，见下文复验）：** 当时模型配置 UI 只列 OpenAI 兼容 / Anthropic / Google，缺少显式 DeepSeek 原生选项。隔离 API 创建的原生连接成功不代表用户原连接已切换。未新增其他供应商云调用，未故意制造余额不足，真实并行取消、重启恢复和 token 汇总不在该轮通过范围。
+
+去敏原始输入、输出、固定身份、节点与 child 状态见 `/tmp/orbit-stage-c-real-acceptance.json`；测试隔离目录、凭据副本、临时脚本和服务已清理。此次主要为验收及文档更新，沿用上一轮构建、单测、协议矩阵的通过结果，不用本轮云调用代替它们。
+
+### Mastra 供应商目录与模型配置
+
+- 模型表单改为服务端提供接入方式目录，来源是当前 Mastra 内置注册表；名称和 ID 均可搜索，「其他服务 · OpenAI 兼容」固定最后，新建不预选兼容接口。
+- 当前框架目录包含 157 个条目，另有通用兼容选项。Netlify 依赖未装配的专用 Gateway，显示但禁选；账户地址含占位符的供应商要求填写完整地址。目录支持不等于模型支持工具或严格 Schema。
+- Agent HTTP smoke 覆盖完整公开目录、账户地址校验、原生 DeepSeek 默认地址、加密凭据保留、编辑后重启读取及旧修订仍使用原接入方式。
+- 本地协议 smoke 使用真实 Mastra SDK 验证已保存连接的 OpenAI Responses、Anthropic、Google、DeepSeek、Kimi Coding 和通用 OpenAI Chat 请求路径，不调用云模型。
+- Web 回归覆盖动态选项、搜索、无匹配、兼容选项顺序、未知旧值保留、加载失败重试、迟到请求隔离、原生地址留空、必填地址校验和编辑密钥不回显。BFF 回归覆盖目录代理和上游失败传播。
+- 实际浏览器验收通过：搜索 DeepSeek、原生地址留空保存、编辑密钥保留、通用兼容地址必填与取消编辑；使用独立临时目录和虚构密钥，未修改用户连接或调用云模型。
+- 验证：`pnpm build`、`pnpm test`（1081 项）、`pnpm check:workflow-boundaries`、`pnpm check:structure` 全部通过。
+
+### 接入方式调整后的真实复验（2026-11-29）
+
+使用用户现有 `deepseek-flash` 凭据，启动隔离 BFF 和 Agent 服务，经产品 API 创建连接、编辑新修订、创建 Agent、发布版本、发布 SOP 并实际调用 DeepSeek。未使用模型 HTTP 模拟器。新修订显式选择 `deepseek`，API 地址留空、API Key 留空沿用已有密钥；旧 AgentVersion 继续引用兼容接入的旧修订。
+
+| 场景 | 业务验收 | run ID | 实测等待 |
+| --- | --- | --- | --- |
+| 原连接旧版本：兼容模式翻译 | 连接编辑之后，旧版本仍用原连接的 prompt 模式翻译；保留 Orbit、120、2025、12% | `e933fee0-9f0d-4f4b-be02-1d62040c6490` | 2.04 秒 |
+| 原生 DeepSeek：草稿结构化翻译 | 已保存草稿采用原生 DeepSeek + native 输出；译文保留全部关键事实 | `e5c777ea-52bd-4fc2-bbcb-8e24ec9716e2` | 1.03 秒 |
+| 三 Agent 串行：原生 + 兼容混合 | 翻译、审校使用原生连接，报告使用旧兼容连接；3 个 child 成功，下游真实输入等于上游输出 | `42d02918-1d1a-4b4f-9363-35608d1e1868` | 2.57 秒 |
+| 条件分支：true | 正确译文 approved=true；修订节点 skipped，只执行 2 个 child | `8cc33180-b1f4-48b8-8c07-c67c92920662` | 2.06 秒 |
+| 条件分支：false | 故意将 120 译为 12 并遗漏 12%；审校拒绝，执行修订，最终恢复全部事实 | `d87985ea-7b1f-42f0-9108-38e8122c6e91` | 4.14 秒 |
+| 三个异构 Agent 并行汇总 | 数字、术语、遗漏 3 个不同 Agent 同时执行；汇总包含全部 focus 和两处具体错误 | `d6413808-8bb5-4716-97e2-819e034b938f` | 8.32 秒 |
+| 原生 DeepSeek：真实只读工具调用 | 真实 read_file 成功读取隔离文件；返回随机标记与文件内容完全相同 | `020b07a4-6e64-489d-a765-a84f0d16dd05` | 3.64 秒 |
+| 兼容连接不支持原生 Schema：明确失败且不降级 | 上游拒绝 response_format，流程明确 failed；仅 1 个节点 attempt 和 1 个 failed child，没有转成兼容成功 | `80afb3ca-8f50-48d0-b399-038d9c3f9204` | 1.56 秒 |
+
+8/8 场景符合预期：7 个业务成功场景，1 个预期拒绝场景。并行分支共同运行区间为 1601ms；3 个分支全部完成后才执行报告。耗时为测试客户端的观察值，不是性能承诺。全部 child 均进入终态，发布版运行的 definition 可读取且节点身份与发布快照一致。
+
+本轮结论：新原生接入入口对应的配置路径可真实完成结构化输出、工具调用和协作；通用兼容入口不保证同一模型支持原生 Schema。用户原有连接内容与加密密钥文件的哈希保持不变，未自动替换其接入方式。只有 DeepSeek 有有效凭据，其他供应商本轮仍只有本地真实 SDK / 模拟端点证据，不能标记为云端通过。
+
+去敏输入、输出、版本身份、child 状态、工具执行结果见 `/tmp/orbit-live-provider-20261129.json`。测试脚本、隔离凭据副本、数据库、临时文件和服务清理；本轮仅补验收记录，没有变更运行代码，沿用上一轮构建与 1081 项回归结果。
+
+## 手动 SOP 复杂真实验收与收尾（2026-11-30）
+
+**结论：本地单用户模式的手动 SOP 核心闭环完成验收，可收尾。** 本轮采用真实 BFF、Agent Service、Mastra、SQLite/LibSQL 和当前 DeepSeek `deepseek-flash` 云账户；通过产品 API 创建、发布和运行，不模拟模型响应。成功标准包含精确数据和生命周期断言，不只检查父 run 成功。
+
+### 复杂场景最终结果
+
+所有输入均为测试数据，特别包含 `0`、`false`、空数组、中文及两条不同的记录。以下结果为修复后的最终通过记录；先前失败证据保留在去敏汇总中。
+
+| 场景 | 验收断言 | 最终 run ID |
+| --- | --- | --- |
+| Iteration 嵌套异构并行，外层并发 1 | 两条输入分别执行两个异构分析 Agent 与汇总；6 个 child 独立成功，内容精确一致 | `1fdf4756-c4a2-42cb-8e52-8d68aa5504e2` |
+| Iteration 嵌套异构并行，外层并发 2 | 外层两条记录并发、内层异构并行；相同节点 ID 不串线，6 个 child 独立成功 | `bb0a62e9-64a3-4b1b-be6d-47018bb44258` |
+| Loop 重复 Agent 节点，连续两轮不串线 | 同一 Agent 节点循环两轮；两个 child 与两个实例身份不同，均成功，保留 0/false/[] | `da67fae6-be71-4d25-bbdc-ee844c32771f` |
+| 并行分支内含条件和修订 approved=true | 并行分支直接汇合，修订 skipped，最终计数 2 成功/0 失败 | `def53aeb-46b0-4e91-8138-1fa32fb4bcb0` |
+| 并行分支内含条件和修订 approved=false | 并行分支执行修订再汇合；4 个 child 成功，分支结果完整 | `099dcbef-8524-4901-aa6d-e43b885fe169` |
+| collect：一个云端分支失败，另外两个成功后仍准确汇总 | 一分支由云端拒绝结构化格式，另两分支成功；汇总准确返回 2 成功/1 失败及原错误 | `2493dc90-4edd-4c16-b578-14503e3ed0b9` |
+| collect：一个真实模型分支超时，child 取消而其他分支继续 | 100ms 节点期限触发超时，实际 child cancelled；其他分支与报告成功，汇总 1 成功/1 失败 | `1616fed9-e9ac-4555-81ea-b98c6f952252` |
+| 固定 Subworkflow：发布后修改子草稿，父流程仍执行固定版本 | 发布父流程后修改子流程草稿；仍运行固定子版本，Agent child 与逻辑 workflow child 均成功 | `4842ccb5-f7cd-4838-be5b-746f37e3be51` |
+| 真实活动并行取消：父子收敛且未执行报告，之后可再次运行 | 3 个云模型 child 活动时取消父流程，全部 cancelled、无报告调用；随后新 run 成功 | `4bb579db-1734-44a9-923a-8a3bd4c5ad18` / `f42e1d2c-b94b-472e-8cb9-2a2ee60f918e` |
+| 真实并行完成后人工审批：强制重启 Agent 和 BFF，再恢复且不重放 | 并行前置完成后 waiting，SIGKILL Agent 并重启 BFF；恢复相同 interrupt，既有 child 快照完全相同，报告成功；相同决定幂等，冲突决定 409 | `6b3b4ede-6dfe-4c59-b7a2-83ec27dd9f0d` |
+| 人工拒绝不调用批准后的 Agent | 拒绝后走 rejected 路由，批准后的报告 skipped，不产生对应 Agent child | `aed0eae4-30ca-4e77-a19a-6f36f9207b5a` |
+
+### 实测暴露并修复的问题
+
+| 缺陷 | 根因和修复 | 回归 |
+| --- | --- | --- |
+| Loop 已成功但旧 child 显示 running，两轮 Trace 混在一起 | 开始事件沿用上轮 frame 中的 child identity，循环实例又缺少轮次坐标；开始时不读取旧节点身份，每轮生成包含父容器坐标与轮次的实例 | `nested-agent-lifecycle.test.ts`；真实 Loop 复跑 |
+| Subworkflow 逻辑 child 没有结束 | prepare 被误记为成功，内部 start/end 事件又更新容器 child；合并回父 frame 时保留逻辑 child identity，仅所属父节点更新该 child 生命周期 | 同上；workflow-core 事件投影单测；真实固定子版本复跑 |
+| 人工审批能保存却无法生产发布 | BFF 未提供审批策略解析；新增共享 `local-manual` 标识、仅认可本地人工确认，未知策略仍阻断；界面改为明确选项，旧策略不自动改写 | BFF 发布/预检测试，Web Inspector 测试；真实发布、批准与拒绝 |
+| 重启后审批恢复映射丢失 | Agent 与 Workflow 两个仓库实例缓存并覆盖同一 JSON；按文件共享进程内写队列，持久化读获取最新文件，用唯一临时文件和 rename 原子替换，移除先删目标及吞读错行为 | 两仓库并发交替写入后重建保留 6 条映射；真实 SIGKILL + 双服务重启恢复 |
+| 循环 Trace 多余控制实例悬挂 | 框架内部 prepare/guard 等被投影为业务实例；过滤 Loop 内部控制步骤，保留业务节点每轮实例 | lifecycle smoke 加强断言；真实新 run `c6eec254-fd83-4582-833c-9986b1e5fb81` 与浏览器 Trace 全成功 |
+
+全仓第一次高并发回归还暴露一个测试时序问题：审批期限仅 35ms，负载下第一次查询就已过期。改为固定业务时钟、显式推进过期时间，真实超时判断与 SSE 终态断言不变，不扩大生产期限。
+
+### 边界与交付
+
+- 云模型本轮只有 DeepSeek 凭据；不据此声称其他供应商云端通过。
+- 重启恢复实测针对已经到达持久化人工审批暂停点的运行。模型请求或并行分支正在执行时崩溃后的自动续跑、恰好一次外部副作用不在本轮完成承诺中。共享 JSON 写队列保证单进程不同仓库实例一致；多进程共同写同一运行目录仍不支持。
+- collect 可收集业务失败继续下游，不会把分支错误改成成功；并行 fail-fast 仍按原门禁关闭。SaaS 多租户业务开放、组织多人审批与 token 聚合为后续范围。
+- 浏览器复查循环两轮历史 Trace，仅业务实例显示成功；审批配置显示「本地人工确认」。前端验收复用真实运行历史，没有再发模型请求。
+- 去敏汇总 `/tmp/orbit-sop-complex-closeout-20261130.json`，含初次缺陷和各轮最终记录；Loop 页面最终证据 `/tmp/orbit-complex-loop-ui-final.json`。凭据不写报告，原连接及本机加密密钥文件哈希未变。测试脚本、隔离凭据、数据库和服务在收尾时清理。
+
+最终验证通过：`pnpm build`；`pnpm test` 共 **1087** 项（Agent 655、BFF 112、Web 228、workflow-core 66、runtime-contracts 5、service-auth 10、Registry 11）；`pnpm check:workflow-boundaries`、`pnpm check:structure`、`git diff --check`。日志 `/tmp/orbit-sop-closeout-build.log`、`/tmp/orbit-sop-closeout-tests.log`；循环内部控制过滤之后的 49 项专项交叉回归也通过。用户验收后进行本地提交，不执行推送。

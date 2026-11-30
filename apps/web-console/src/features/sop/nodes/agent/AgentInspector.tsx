@@ -40,6 +40,7 @@ export function AgentInspector({ node, onChange, agentReferences, availableVaria
         <span>{selected.description || "无版本说明"}</span>
         <span>Instructions：{selected.instructions.join(" / ") || "无"}</span>
         <span>Skills：{selected.skillPolicy.bindings.map((binding) => `${binding.skillId}@${binding.version || "locked"}`).join("、") || "无"}</span>
+        <span>输出约束：{selected.outputMode === "native" ? "Mastra 结构化输出" : "兼容模式 · 提示词与结果校验"}</span>
         <span>Tools：{selected.toolPolicy.allowedToolIds.join("、") || "关闭（未显式发布）"}</span>
       </div> : null}
 

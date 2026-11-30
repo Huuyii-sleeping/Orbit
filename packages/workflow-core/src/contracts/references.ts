@@ -1,3 +1,4 @@
+import type { AgentOutputMode } from "./agent-configuration.js";
 import type { AgentOutputSchema } from "./nodes.js";
 import type { WorkflowVersion } from "./workflow.js";
 
@@ -28,6 +29,8 @@ export type AgentVersion = {
   toolPolicy: { allowedToolIds: string[] };
   skillPolicy: { bindings: AgentVersionSkillBinding[] };
   outputSchema: AgentOutputSchema;
+  /** 旧版本缺省为提示词约束；发布后固定。 */
+  outputMode?: AgentOutputMode;
   createdBy: string;
   releaseNotes: string;
   createdAt: number;

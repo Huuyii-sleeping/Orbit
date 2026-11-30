@@ -1,0 +1,62 @@
+/* 运行控制台沿用工作台语义色，深浅主题使用同一套规则。 */
+.compact-console .sop-free-canvas {
+  --run-success: var(--accent-strong);
+  --run-success-bg: var(--accent-soft);
+}
+.compact-console .sop-free-canvas .sop-run-preview-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 57px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-strong);
+  background: var(--panel-bg);
+  color: var(--text-main);
+}
+.sop-run-preview-heading span { overflow-wrap: anywhere; font-size: 11px; color: var(--text-soft); }
+.sop-run-preview-heading button { margin-left: auto; flex-shrink: 0; background: var(--control-bg); color: var(--control-ink); border: 1px solid var(--border-strong); border-radius: 4px; padding: 6px 10px; }
+.sop-run-definition-empty { padding: 24px; color: var(--text-soft); }
+.compact-console .sop-free-canvas .sop-run-trace pre {
+  color: var(--text-main);
+  background: var(--panel-bg-strong);
+  overflow-wrap: anywhere;
+}
+.compact-console .sop-free-canvas :is(.sop-run-status, .sop-run-trace-title span).succeeded {
+  color: var(--run-success);
+  background: var(--run-success-bg);
+}
+.compact-console .sop-free-canvas :is(.sop-run-status, .sop-run-trace-title span).running,
+.compact-console .sop-free-canvas :is(.sop-run-status, .sop-run-trace-title span).waiting {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+.compact-console .sop-free-canvas :is(.sop-run-status, .sop-run-trace-title span).failed,
+.compact-console .sop-free-canvas .sop-run-status.cancelled {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+.compact-console .sop-free-canvas .sop-run-field b,
+.compact-console .sop-free-canvas .sop-run-error :is(span, code) { color: var(--danger); }
+.compact-console .sop-free-canvas .sop-run-node-input-title { color: var(--text-main); }
+.compact-console .sop-free-canvas .sop-run-grid { min-height: 0; overflow-y: auto; }
+.compact-console .sop-free-canvas .sop-run-panel { display: flex; flex-direction: column; }
+
+/* 预览采用上下布局，画布 fitView 只计算控制台上方的可见空间。 */
+.compact-console .sop-free-canvas.is-run-preview .sop-workspace { flex-direction: column; }
+.compact-console .sop-free-canvas.is-run-preview .sop-run-panel {
+  position: relative;
+  inset: auto;
+  flex: 0 1 320px;
+  min-height: 180px;
+  max-height: 52%;
+  margin: 8px 16px 12px;
+}
+.compact-console .sop-free-canvas .sop-run-head { flex-shrink: 0; }
+@media (max-width: 760px) {
+  .compact-console .sop-free-canvas.is-run-preview .sop-run-panel { margin: 6px 8px 8px; max-height: 60%; }
+}
+
+.sop-run-fit { position: absolute; right: 16px; top: 12px; z-index: 6; padding: 5px 8px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--panel-bg); color: var(--text-main); font-size: 11px; }
+@media (min-width: 761px) and (max-width: 980px) {
+  .compact-console .sop-free-canvas .sop-run-grid { grid-template-rows: minmax(220px, auto) minmax(165px, auto); align-content: start; }
+}

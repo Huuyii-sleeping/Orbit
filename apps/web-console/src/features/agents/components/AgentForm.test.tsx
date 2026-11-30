@@ -40,6 +40,18 @@ describe("Agent 表单交互", () => {
     expect(onChange).toHaveBeenCalledWith([]);
   });
 
+  it("输出约束切换只修改策略，保留模型与 schema", () => {
+    const configuration = normalizeAgentConfiguration({ modelId: "model-a", outputMode: "prompt" });
+    const onChange = vi.fn();
+    const element = AgentOutputFields({ configuration, onChange, onValidityChange: vi.fn() });
+    const select = element.props.children[2].props.children[4].props.children[1];
+    select.props.onChange({ target: { value: "native" } });
+    expect(onChange).toHaveBeenCalledWith({ ...configuration, outputMode: "native" });
+    const html = renderToStaticMarkup(<AgentOutputFields configuration={{ ...configuration, outputMode: "native" }} onChange={onChange} onValidityChange={vi.fn()} />);
+    expect(html).toContain("Mastra 结构化输出");
+    expect(html).toContain("不自动降级");
+  });
+
   it("自定义输出默认收起且保留，非法 schema 标记无效，恢复默认需显式操作", () => {
     const configuration = normalizeAgentConfiguration({ outputSchema: { type: "object", properties: { summary: { type: "string" } }, required: ["summary"] } });
     const onChange = vi.fn(); const onValidityChange = vi.fn();

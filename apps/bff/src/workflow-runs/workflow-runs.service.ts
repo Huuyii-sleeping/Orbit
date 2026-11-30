@@ -97,7 +97,13 @@ export class WorkflowRunsService {
       node_inputs: asObject(input.nodeInputs),
     });
     const run = runFrom(result);
-    this.runs.saveRun(run);
+    const definition: WorkflowDraft = isWorkflowDraft(workflow) ? workflow : {
+      schemaVersion: workflow.schemaVersion, id: workflow.workflowId,
+      name: String(workflow.metadata?.name ?? `v${workflow.version}`), summary: String(workflow.metadata?.summary ?? ""),
+      revision: workflow.version, createdAt: workflow.createdAt, updatedAt: workflow.createdAt,
+      nodes: workflow.nodes, edges: workflow.edges, metadata: workflow.metadata,
+    };
+    this.runs.saveRun(run, definition);
     return run;
   }
 
@@ -110,6 +116,22 @@ export class WorkflowRunsService {
   history(workflowId?: string): WorkflowRunSnapshot[] {
     if (!workflowId?.trim()) throw new WorkflowRunControlError(400, "WORKFLOW_RUN_INVALID", "workflowId 不能为空。");
     return this.runs.listByWorkflow(workflowId.trim());
+  }
+
+  /** 历史展示只读取启动定义；旧生产记录可由不可变版本恢复。 */
+  definition(runId: string): WorkflowDraft | null {
+    const run = this.runs.getRun(runId);
+    if (!run) throw new WorkflowRunControlError(404, "WORKFLOW_RUN_NOT_FOUND", "运行记录不存在。");
+    const saved = this.runs.getDefinition(runId);
+    if (saved || !run.versionId) return saved;
+    const version = this.sops.getVersion(run.workflowId, run.versionId);
+    if (!version) return null;
+    return {
+      schemaVersion: version.schemaVersion, id: run.workflowId,
+      name: String(version.metadata?.name ?? `v${version.version}`), summary: String(version.metadata?.summary ?? ""),
+      revision: version.version, createdAt: version.createdAt, updatedAt: version.createdAt,
+      nodes: version.nodes, edges: version.edges, metadata: version.metadata,
+    };
   }
 
   /** 查询 Agent 最新快照并同步本地索引。 */

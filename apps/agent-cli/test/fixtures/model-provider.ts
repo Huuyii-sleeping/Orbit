@@ -42,11 +42,13 @@ export async function startModelProvider(options: { tool?: { name: string; input
       return;
     }
     const toolResult = /tool_result|functionResponse|function_call_output|"role":"tool"/.test(raw);
+    // Anthropic 的旧模型由 SDK 使用受约束 json 工具承载 structuredOutput。
+    const jsonTool = path.includes("/messages") && body.tools?.find((tool: { name: string }) => tool.name === "json") && body.tool_choice?.type === "any";
     const useTool = !options.textOnly && Boolean(body.tools?.length) && !toolResult;
     const stream = body.stream || path.includes("streamGenerateContent");
     response.writeHead(200, { "Content-Type": stream ? "text/event-stream" : "application/json" });
     if (path.includes("/messages")) {
-      const content = useTool
+      const content = jsonTool ? { type: "tool_use", id: "json_1", name: "json", input: JSON.parse(text) } : useTool
         ? { type: "tool_use", id: "call_1", name: toolName, input: toolInput }
         : { type: "text", text };
       const message = {
@@ -55,7 +57,7 @@ export async function startModelProvider(options: { tool?: { name: string; input
         role: "assistant",
         model: body.model,
         content: [content],
-        stop_reason: useTool ? "tool_use" : "end_turn",
+        stop_reason: useTool || jsonTool ? "tool_use" : "end_turn",
         stop_sequence: null,
         usage: { input_tokens: 8, output_tokens: 4 },
       };
@@ -70,7 +72,7 @@ export async function startModelProvider(options: { tool?: { name: string; input
         {
           type: "content_block_start",
           index: 0,
-          content_block: useTool ? { ...content, input: {} } : { type: "text", text: "" },
+          content_block: useTool || jsonTool ? { ...content, input: {} } : { type: "text", text: "" },
         },
         "content_block_start",
       );
@@ -79,7 +81,7 @@ export async function startModelProvider(options: { tool?: { name: string; input
         {
           type: "content_block_delta",
           index: 0,
-          delta: useTool
+          delta: jsonTool ? { type: "input_json_delta", partial_json: text } : useTool
             ? { type: "input_json_delta", partial_json: input }
             : { type: "text_delta", text },
         },

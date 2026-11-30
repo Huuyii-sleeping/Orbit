@@ -169,6 +169,7 @@ export function AgentWorkbench({
                   {current.configuration.modelId || "系统模型策略"} ·{" "}
                   {current.configuration.contentHash.slice(0, 10)}
                 </p>
+                <p className="draft-sub">输出约束：{current.configuration.outputMode === "native" ? "Mastra 结构化输出" : "兼容模式 · 提示词与结果校验"}</p>
                 <details>
                   <summary>本次配置与输入</summary>
                   <pre>
@@ -272,6 +273,7 @@ export function AgentWorkbench({
                       toolPolicy: version.toolPolicy,
                       skillPolicy: version.skillPolicy,
                       outputSchema: version.outputSchema,
+                      outputMode: version.outputMode ?? "prompt",
                       contentHash: version.contentHash,
                     },
                     null,

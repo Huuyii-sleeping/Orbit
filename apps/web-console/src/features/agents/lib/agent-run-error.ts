@@ -1,5 +1,7 @@
 /** 将已知运行错误解释为可操作提示；原始错误由试跑面板另外保留。 */
 export function agentRunErrorMessage(message: string) {
+  if (/structured output|STRUCTURED_OUTPUT|结构化输出|response_format|json_schema.*(?:not support|invalid)/i.test(message))
+    return "Mastra 结构化输出失败：当前模型可能不支持该格式，或结果未通过校验。请检查模型与输出 Schema；也可显式改为兼容模式后保存并重新试跑。系统不会自动降级。";
   if (/AllocationQuota\.FreeTierOnly|Free quota exhausted/i.test(message)) {
     return "当前模型的免费额度已用尽，且账户仅允许使用免费额度。请更换模型连接；继续使用此服务需到服务商控制台检查额度和计费设置。";
   }

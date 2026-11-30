@@ -2,6 +2,7 @@ import type { BuiltinNodeConfigMap, BuiltinNodeType, WorkflowNode } from "../con
 import type { NodePort, NodePorts } from "../contracts/primitives.js";
 import type { WorkflowDiagnostic } from "../contracts/diagnostics.js";
 import type { NodeDefinition, NodeDefinitionRegistry } from "./types.js";
+import { LOCAL_MANUAL_APPROVAL_POLICY_ID } from "../contracts/approval.js";
 
 const input = (id: string, name: string, dataType: NodePort["dataType"] = "any", required = false): NodePort => ({
   id,
@@ -483,7 +484,7 @@ const definitions: { [T in BuiltinNodeType]: NodeDefinition<T> } = {
       },
     },
     createDefaultConfig: () => ({
-      policyId: "",
+      policyId: LOCAL_MANUAL_APPROVAL_POLICY_ID,
       displayFields: [],
       decisionSchema: { type: "object" },
       deadlineMs: 7 * DAY_MS,

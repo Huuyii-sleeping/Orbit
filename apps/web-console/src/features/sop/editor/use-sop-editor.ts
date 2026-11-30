@@ -70,7 +70,7 @@ function createScopeFlow(
 }
 
 /** 集中管理 SOP 编辑器的根草稿、容器作用域、图适配、历史、选择、视口、校验和调试状态。 */
-export function useSopEditor(initial: WorkflowDraft) {
+export function useSopEditor(initial: WorkflowDraft, readOnly = false) {
   const flow = useReactFlow<Node<SopFlowData>, Edge<SopFlowEdgeData>>();
   const [draftState, setDraftState] = useState(initial);
   const [scopePath, setScopePath] = useState<string[]>([]);
@@ -368,7 +368,7 @@ export function useSopEditor(initial: WorkflowDraft) {
         : edge));
       return;
     }
-    if (event.type !== "node.status") return;
+    if (event.type !== "node.status" || (event.instanceId && event.containerId === event.nodeId)) return;
     setNodes((current) => current.map((node) => node.id === event.nodeId
       ? { ...node, data: { ...node.data, runStatus: event.status, runAttempt: event.attempt } }
       : node));
@@ -410,6 +410,7 @@ export function useSopEditor(initial: WorkflowDraft) {
   }, [jsonText, markDirty, recordHistory]);
 
   useEffect(() => {
+    if (readOnly) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.matches("input, textarea, select, [contenteditable='true']")) return;
@@ -424,7 +425,7 @@ export function useSopEditor(initial: WorkflowDraft) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [copySelected, deleteSelected, nodes, pasteSelected, redo, setSelectedEdgeIds, setSelectedNodeIds, undo]);
+  }, [readOnly, copySelected, deleteSelected, nodes, pasteSelected, redo, setSelectedEdgeIds, setSelectedNodeIds, undo]);
 
   return {
     nodes, edges, name, summary, scopePath, scopeCrumbs, selectedNodeIds, selectedEdgeIds, selectedNode, selectedEdge, validation, selectedDiagnostics, availableVariables,

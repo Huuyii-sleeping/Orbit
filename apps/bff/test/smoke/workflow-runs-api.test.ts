@@ -189,6 +189,13 @@ describe("workflow-runs API smoke", () => {
     const productionRun = (await productionResponse.json() as { data: { id: string; versionId: string; contentHash: string } }).data;
     expect(productionRun).toMatchObject({ versionId: version.id });
     expect(productionRun.contentHash).toBeTruthy();
+    // 运行定义取启动时的快照，后续查询和草稿改动不能替换它。
+    await request(baseUrl, `/api/sops/${draft.id}`, "PUT", { expectedRevision: 0, draft: { ...draft, name: "后续编辑" } });
+    await expect((await request(baseUrl, `/api/workflow-runs/${draftRun.id}/definition`)).json())
+      .resolves.toMatchObject({ data: { name: inlineDraft.name, nodes: inlineDraft.nodes } });
+    await expect((await request(baseUrl, `/api/workflow-runs/${productionRun.id}/definition`)).json())
+      .resolves.toMatchObject({ data: { nodes: draft.nodes, edges: draft.edges } });
+    expect((await request(baseUrl, "/api/workflow-runs/missing/definition")).status).toBe(404);
     const history = await request(baseUrl, `/api/workflow-runs?workflowId=${draft.id}`);
     expect(history.status).toBe(200);
     expect(await history.json()).toMatchObject({ data: expect.arrayContaining([{ ...productionRun }]) });
@@ -497,16 +504,16 @@ describe("workflow-runs API smoke", () => {
     const baseUrl = await startBff(await startMockAgent());
     const created = await request(baseUrl, "/api/agents", "POST", {
       name: "分析 Agent", skillIds: [], skills: [], systemPrompt: "只分析提供的资料",
-      configuration: { modelId: "analysis-model", allowedToolIds: ["read_file"], outputSchema: { type: "object", properties: { summary: { type: "string" } }, required: ["summary"], additionalProperties: false } },
+      configuration: { modelId: "analysis-model", outputMode: "native", allowedToolIds: ["read_file"], outputSchema: { type: "object", properties: { summary: { type: "string" } }, required: ["summary"], additionalProperties: false } },
     });
     const profile = (await created.json()).agent;
     const test = await request(baseUrl, `/api/agents/${profile.id}/tests`, "POST", { inputs: { task: "分析" } });
     expect(test.status).toBe(200);
     const result = (await test.json()).data;
-    expect(result.configuration).toMatchObject({ label: "已保存草稿", modelId: "analysis-model", allowedToolIds: ["read_file"] });
+    expect(result.configuration).toMatchObject({ label: "已保存草稿", modelId: "analysis-model", outputMode: "native", allowedToolIds: ["read_file"] });
     const dispatched = seen.findLast((item) => item.path === "/workflow-runs")!.body;
     expect(dispatched.mode).toBe("draft");
-    expect(dispatched.agent_dependencies).toMatchObject([{ agentProfileId: profile.id, modelId: "analysis-model", toolPolicy: { allowedToolIds: ["read_file"] }, instructions: ["只分析提供的资料"], outputSchema: { required: ["summary"] } }]);
+    expect(dispatched.agent_dependencies).toMatchObject([{ agentProfileId: profile.id, modelId: "analysis-model", outputMode: "native", toolPolicy: { allowedToolIds: ["read_file"] }, instructions: ["只分析提供的资料"], outputSchema: { required: ["summary"] } }]);
     expect((dispatched.workflow as { nodes: unknown[] }).nodes).toMatchObject([{}, { type: "agent", config: { agentVersionId: result.configuration.versionId, inputBindings: { task: { kind: "literal", value: "分析" } } } }, {}]);
     expect((await (await request(baseUrl, `/api/agent-versions?agentProfileId=${profile.id}`)).json()).versions).toEqual([]);
     const history = (await (await request(baseUrl, `/api/agents/${profile.id}/tests`)).json()).data;
@@ -514,7 +521,7 @@ describe("workflow-runs API smoke", () => {
     const published = (await (await request(baseUrl, `/api/agents/${profile.id}/versions`, "POST", {})).json()).version;
     await request(baseUrl, `/api/agents/${profile.id}`, "PUT", { systemPrompt: "新的职责", configuration: { modelId: "new-model", allowedToolIds: [], outputSchema: { type: "object" } } });
     const fixed = await request(baseUrl, `/api/agents/${profile.id}/tests`, "POST", { versionId: published.id, inputs: { task: "复测" } });
-    expect((await fixed.json()).data.configuration).toMatchObject({ label: "v1", modelId: "analysis-model", contentHash: published.contentHash });
+    expect((await fixed.json()).data.configuration).toMatchObject({ label: "v1", modelId: "analysis-model", outputMode: "native", contentHash: published.contentHash });
     const invalid = await request(baseUrl, `/api/agents/${profile.id}`, "PUT", { configuration: { outputSchema: { type: "array" } } });
     expect(invalid.status).toBe(400);
     expect((await request(baseUrl, `/api/agents/${profile.id}/tests`, "POST", { inputs: [] })).status).toBe(400);

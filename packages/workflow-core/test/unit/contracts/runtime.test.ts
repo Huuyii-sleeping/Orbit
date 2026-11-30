@@ -20,6 +20,24 @@ const run: WorkflowRunSnapshot = {
 };
 
 describe("workflow runtime projection", () => {
+  it("Subworkflow 内部节点只更新各自状态，不提前完成或重新激活逻辑 child", () => {
+    const source = applyWorkflowRuntimeEventToSnapshot(run, {
+      id: 1, runId: run.id, at: 1, type: "node.status", nodeId: "nested", containerId: "nested", instanceId: "instance-1", childRunId: "workflow-child", status: "running", attempt: 1,
+    });
+    const internal = applyWorkflowRuntimeEventToSnapshot(source, {
+      id: 2, runId: run.id, at: 2, type: "node.status", nodeId: "child-start", containerId: "nested", instanceId: "instance-1", childRunId: "workflow-child", status: "succeeded", attempt: 1,
+    });
+    expect(internal.childRuns?.["workflow-child"]?.status).toBe("running");
+    const completed = applyWorkflowRuntimeEventToSnapshot(internal, {
+      id: 3, runId: run.id, at: 3, type: "node.status", nodeId: "nested", containerId: "nested", instanceId: "instance-1", childRunId: "workflow-child", status: "succeeded", attempt: 1,
+    });
+    const late = applyWorkflowRuntimeEventToSnapshot(completed, {
+      id: 4, runId: run.id, at: 4, type: "node.status", nodeId: "child-end", containerId: "nested", instanceId: "instance-1", childRunId: "workflow-child", status: "running", attempt: 1,
+    });
+    expect(late.childRuns?.["workflow-child"]).toMatchObject({ parentNodeId: "nested", status: "succeeded" });
+    expect(late.nodeRuns["child-end"]?.status).toBe("running");
+  });
+
   it("分支实例完成只更新实例进度，不提前完成整个并行节点", () => {
     const source = { ...run, nodeRuns: { parallel: { nodeId: "parallel", status: "running" as const, attempt: 1 } } };
     const result = applyWorkflowRuntimeEventToSnapshot(source, { id: 1, runId: run.id, at: 1, type: "node.status", nodeId: "parallel", containerId: "parallel", instanceId: "branch-a", status: "succeeded", attempt: 1 });

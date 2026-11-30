@@ -53,6 +53,7 @@ export class AgentWorkbenchService {
       modelId: version.modelId ?? "",
       allowedToolIds: [...version.toolPolicy.allowedToolIds],
       outputSchema: version.outputSchema,
+      outputMode: version.outputMode ?? "prompt",
     };
     const run = await this.runs.startAgentTest(
       createAgentTestWorkflow(version, input.inputs),

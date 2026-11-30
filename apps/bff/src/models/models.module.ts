@@ -33,6 +33,11 @@ class ModelConnectionsController {
     );
   }
 
+  @Get("providers")
+  async providers(@Res() res: ServerResponse) {
+    writeProxyResult(res, await this.proxy.proxyJson({ method: "GET", pathname: "/model-connections/providers" }));
+  }
+
   @Patch(":id")
   async update(@Param("id") id: string, @Body() body: unknown, @Res() res: ServerResponse) {
     writeProxyResult(res, await this.proxy.proxyJson({

@@ -1,10 +1,12 @@
+import { stableSerialize } from "@orbit/workflow-core";
 import { resolveVersionSkillInstructions } from "./skill-instructions.js";
 import type {
   AgentExecutionContext,
   AgentInputMessage,
   AgentUsage,
 } from "@orbit/runtime-contracts";
-import type { Agent, ToolsInput } from "@mastra/core/agent";
+import type { Agent, ToolsInput, PublicStructuredOutputOptions } from "@mastra/core/agent";
+import { toStandardSchema, type PublicSchema } from "@mastra/core/schema";
 import type { MastraMemory } from "@mastra/core/memory";
 import {
   MASTRA_RESOURCE_ID_KEY,
@@ -55,6 +57,7 @@ export type MastraAgentExecutionOptions = {
   abortSignal: AbortSignal;
   requestContext: RequestContext;
   activeTools: string[];
+  structuredOutput?: PublicStructuredOutputOptions<Record<string, unknown>>;
   providerOptions?: Awaited<ReturnType<typeof resolveMastraModel>>["providerOptions"];
   memory?: { resource: string; thread: string };
 };
@@ -106,17 +109,25 @@ function estimateTokens(values: string[]): number {
   return Math.max(1, Math.ceil(values.join("\n").length / 4));
 }
 
+function structuredText(value: unknown): string {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Mastra 结构化输出未返回结果，请检查模型是否支持该输出方式。");
+  return stableSerialize(value);
+}
+
 function asExecutor(agent: Agent): MastraAgentExecutor {
   return {
     async generate(messages, options) {
       // system 消息已参与 definition 装配，避免在对话历史中重复发送。
-      const output = await agent.generate(
-        messages.filter((message) => message.role !== "system") as never,
-        options,
-      );
+      const { structuredOutput, ...baseOptions } = options;
+      const input = messages.filter((message) => message.role !== "system").map((message) => message.role === "user"
+        ? { role: "user" as const, content: message.content }
+        : { role: "assistant" as const, content: message.content });
+      const output = structuredOutput
+        ? await agent.generate(input, { ...baseOptions, structuredOutput })
+        : await agent.generate(input, baseOptions);
       return {
         runId: output.runId,
-        text: output.text,
+        text: options.structuredOutput ? structuredText(output.object) : output.text,
         finishReason: output.finishReason,
         totalUsage: output.totalUsage,
         toolCalls: output.toolCalls,
@@ -126,14 +137,20 @@ function asExecutor(agent: Agent): MastraAgentExecutor {
       };
     },
     async stream(messages, options) {
-      const output = await agent.stream(
-        messages.filter((message) => message.role !== "system") as never,
-        options,
-      );
+      const { structuredOutput, ...baseOptions } = options;
+      const input = messages.filter((message) => message.role !== "system").map((message) => message.role === "user"
+        ? { role: "user" as const, content: message.content }
+        : { role: "assistant" as const, content: message.content });
+      const output = structuredOutput
+        ? await agent.stream(input, { ...baseOptions, structuredOutput })
+        : await agent.stream(input, baseOptions);
+      const text = options.structuredOutput ? output.object.then((value) => structuredText(value)) : output.text;
+      // Mastra 可能在 fullStream 消费前拒绝 object；立即接管，最终仍由 Runtime 报错。
+      void text.catch(() => {});
       return {
         runId: output.runId,
         fullStream: output.fullStream as unknown as AsyncIterable<MastraAgentChunk>,
-        text: output.text,
+        text,
         finishReason: output.finishReason,
         totalUsage: output.totalUsage,
         error: output.error,
@@ -259,6 +276,12 @@ export class OrbitMastraAgentExecutionResolver implements MastraAgentExecutionRe
       executionOptions: {
         requestContext,
         activeTools,
+        ...(command.structuredOutput ? { structuredOutput: {
+          // 产品 JSON Schema 已在配置边界校验；协议转换和校验交给 Mastra。
+          schema: toStandardSchema<Record<string, unknown>>(command.structuredOutput.schema as PublicSchema<Record<string, unknown>>),
+          jsonPromptInjection: false,
+          errorStrategy: "strict",
+        } satisfies PublicStructuredOutputOptions<Record<string, unknown>> } : {}),
         providerOptions: resolvedModel.providerOptions,
         memory:
           this.sessionMemory && command.memory !== false

@@ -29,7 +29,7 @@ export function ModelConnectionDialog({
       <header className="model-dialog-heading">
         <div>
           <h2 id="model-dialog-title">{connection ? "编辑模型配置" : "添加模型配置"}</h2>
-          <p>选择接口格式，填写模型与访问凭据。</p>
+          <p>选择接入方式，填写模型与访问凭据。</p>
         </div>
         <button
           type="button"

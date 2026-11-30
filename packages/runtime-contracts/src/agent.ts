@@ -1,4 +1,4 @@
-import type { AgentVersionSkillBinding } from "@orbit/workflow-core";
+import type { AgentVersionSkillBinding, WorkflowJsonSchema } from "@orbit/workflow-core";
 import type { RuntimeBinding, RuntimeEventBase } from "./common.js";
 
 /** Agent 运行状态；终态不可逆。 */
@@ -34,6 +34,8 @@ export type AgentExecutionContext = {
   skillBindings?: AgentVersionSkillBinding[];
   /** 摘要等独立任务可显式关闭会话 Memory，避免读取或写入原对话。 */
   memory?: false;
+  /** 显式请求 Mastra 结构化输出；未设置时保持普通文本生成，不自动降级。 */
+  structuredOutput?: { schema: WorkflowJsonSchema };
   sessionId: string;
   resourceId: string;
   threadId: string;

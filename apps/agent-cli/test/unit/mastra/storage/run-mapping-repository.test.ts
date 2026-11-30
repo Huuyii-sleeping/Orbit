@@ -12,6 +12,20 @@ afterEach(async () => {
 });
 
 describe("mastra/storage/run-mapping-repository", () => {
+  it("Agent 和 Workflow 两个仓库实例交替并发写入后，重建仍保留全部映射", async () => {
+    root = await mkdtemp(path.join(tmpdir(), "orbit-mastra-shared-map-"));
+    const agent = new MastraRunMappingRepository({ root });
+    const workflow = new MastraRunMappingRepository({ root });
+    await Promise.all([agent.list(), workflow.list()]);
+    for (let index = 0; index < 3; index++) {
+      await Promise.all([agent.bind({ domain: "agent", productRunId: `agent-${index}`, mastraRunId: `native-agent-${index}`, adapterVersion: "v1" }),
+        workflow.bind({ domain: "workflow", productRunId: `workflow-${index}`, mastraRunId: `native-workflow-${index}`, adapterVersion: "v1" })]);
+    }
+    expect(await new MastraRunMappingRepository({ root }).list()).toHaveLength(6);
+    expect(await agent.list("workflow")).toHaveLength(3);
+    expect(await workflow.list("agent")).toHaveLength(3);
+  });
+
   it("persists immutable product-to-Mastra run mappings across repository instances", async () => {
     root = await mkdtemp(path.join(tmpdir(), "orbit-mastra-run-map-"));
     const first = new MastraRunMappingRepository({ root });

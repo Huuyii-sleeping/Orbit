@@ -221,6 +221,7 @@ export function normalizeAgentVersion(value: unknown): AgentVersionCatalogItem {
       bindings: normalizeAgentSkillBindings(skillPolicy.bindings, []),
     },
     outputSchema: asObject(record.outputSchema),
+    outputMode: record.outputMode === "native" ? "native" : "prompt",
     createdBy: cleanText(record.createdBy, "local-user").slice(0, 80),
     releaseNotes: cleanOptionalText(record.releaseNotes, 500),
     createdAt: asNumber(record.createdAt) ?? 0,

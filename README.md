@@ -113,13 +113,15 @@ Mastra 的 Memory 和 snapshot 使用 LibSQL，数据位于 `<cwd>/.runtime/mast
 
 Agent 详情分为「配置」「试跑」「版本」三个页签；切换页签保留未保存的草稿和测试输入。配置按基本信息、职责、模型、能力和高级配置分区，场景、颜色和标签收在展示设置中。
 
-工作台可在「设置 → 模型配置」或 Agent 的「添加模型」弹窗中选择接口格式，填写模型 ID、API 地址和 API Key。支持 OpenAI 兼容、Anthropic Messages、Google Gemini，内部仍使用 Mastra 内置供应商解析；旧供应商配置继续兼容。OpenAI 兼容格式需要 API 地址，原生格式可使用默认地址，连接名称留空时使用模型 ID。保存后立即可供 Agent 选择，无需重启；保存连接本身不会调用模型。可在设置中编辑模型、地址与密钥；密钥留空保留原值，也可显式清除。编辑生成新修订，在 Agent 中切换至最新配置后保存并试跑；既有发布版本仍引用原修订。模型配置支持删除和恢复：删除仅将其从可选目录移除，保留凭据及已有 Agent、发布版本的引用；在「已删除配置」中恢复后可重新选择。
+工作台可在「设置 → 模型配置」或 Agent 的「添加模型」弹窗中选择接入方式，填写模型 ID、API 地址和 API Key。供应商目录来自当前 Mastra 版本的内置注册表，支持按名称或 ID 搜索，包括 OpenAI、Anthropic、Google、DeepSeek 等；列表最后保留「其他服务 · OpenAI 兼容」。新建时需主动选择接入方式，不默认强制使用兼容接口。原生供应商优先使用框架默认地址，也可覆盖；通用兼容服务和需要账户专属地址的供应商必须填写完整 API 地址。依赖未装配 Gateway 的条目会标记为暂不可用，目录加载失败时可重试，不使用静态列表替代。已有连接不自动切换接入方式，连接名称留空时使用模型 ID。保存后立即可供 Agent 选择，无需重启；保存连接本身不会调用模型。可在设置中编辑模型、地址与密钥；密钥留空保留原值，也可显式清除。编辑生成新修订，在 Agent 中切换至最新配置后保存并试跑；既有发布版本仍引用原修订。模型配置支持删除和恢复：删除仅将其从可选目录移除，保留凭据及已有 Agent、发布版本的引用；在「已删除配置」中恢复后可重新选择。
 
 密钥使用本机密钥文件加密保存于 Agent 服务工作目录的 `.runtime/model-connections/`，目录不纳入 Git；备份或迁移时需要同时保留连接文件和密钥文件。公开目录、Agent 草稿和版本仅包含连接引用，不包含 API Key。本机加密不能防止拥有该目录读取权限的用户解密。
 
 新建 Agent 的名称和职责必填，其余说明可以留空。可用能力默认不授权，内部管理工具收在高级工具中；输出默认使用内置文本契约，自定义 JSON Schema 在高级输出配置中编辑。操作标签只作展示，不执行工具或 SOP。
 
 独立试跑和 SOP Agent 节点使用对应草稿或固定版本的职责、输出约束及绑定技能，不继承 CLI 默认的编码助手身份和能力提示。未提供显式 system 指令的宿主对话继续使用默认提示词。
+
+Agent「配置 → 高级配置 → 高级输出配置」可选择输出约束方式。默认兼容模式保持提示词约束与事后校验；「Mastra 结构化输出」将相同 Schema 交给框架，按供应商协议使用 JSON Schema、JSON 模式或受约束工具调用，最终仍校验结果。该设置随 AgentVersion 固定，修改草稿不会影响既有 SOP。上游拒绝格式、缺失结构化结果或校验失败时明确报错，不补发提示词降级请求；节点本身已配置的失败重试仍按原策略执行。普通 CLI 和没有显式请求结构化输出的对话保持现有行为。
 
 模型接入直接使用 Mastra 内置 `ModelsDevGateway` 和供应商注册表。Orbit 仅处理连接配置、模型别名与产品能力约束，不维护供应商 SDK 工厂或协议 Adapter。普通 Agent、SOP LLM 节点和子 Agent 使用同一个解析入口。
 
@@ -139,7 +141,7 @@ ANTHROPIC_API_KEY=your-other-key
 
 `models` 定义模型别名及 `supportsTools`、`supportsTemperature` 约束；`providerOptions` 按框架原样下发，具体可用字段以 Mastra 内置 SDK 为准。OpenAI 的 Chat Completions 和 Responses 接口选择由供应商注册信息决定，不作为两个项目 Adapter 暴露。旧版试验配置中的 `protocol`、`includeUsage` 已移除，请改为示例中的供应商配置。修改配置后重启 Agent 服务。
 
-流式用量统计由框架与上游共同决定：通用兼容 Gateway 不主动请求 `stream_options`，部分服务可能不返回 token 用量。未返回的用量不表示零消耗。协议接入也不保证模型支持工具或原生 JSON Schema；工作流仍在输出后校验发布版本 schema，不自动修复格式。显式 Agent 模型与全局 `MODEL_CODING` 策略冲突时会报错。
+流式用量统计由框架与上游共同决定：通用兼容 Gateway 不主动请求 `stream_options`，部分服务可能不返回 token 用量。未返回的用量不表示零消耗。协议接入也不保证模型支持工具或原生 JSON Schema；Agent 可显式选择 Mastra 结构化输出，工作流仍在输出后校验发布版本 schema，不自动修复格式。显式 Agent 模型与全局 `MODEL_CODING` 策略冲突时会报错。
 
 ```bash
 # 无云端调用：Mastra 原生供应商工厂对接本地协议端点
@@ -155,7 +157,7 @@ MCP 客户端与服务端统一使用 `@mastra/mcp`，握手、工具 schema 转
 - Agent 草稿可编辑，发布版本不可变；生产 SOP 和 Agent 节点绑定固定版本。
 - Workflow 用于构成 Agent 能力；Human Approval 是单次 run 的暂停与恢复，不建立全局审批系统。
 - Mastra snapshot 是执行状态的权威来源；BFF 仅保存必要的运行投影。
-- 当前开放条件分支、collect 模式 Parallel/Merge、Iteration、Loop、Subworkflow、Agent、Human Approval 和重启恢复。
+- 当前开放条件分支、collect 模式 Parallel/Merge、Iteration、Loop、Subworkflow、Agent、Human Approval 和审批暂停点的重启恢复。人工审批选择「本地人工确认」，在当前 run 中批准或拒绝；组织角色和多人审批未开放。运行目录由单个 Agent 服务进程持有，不支持多个进程共同写入。活动模型请求崩溃后的自动续跑不在当前完成承诺中。
 - 并行节点默认等待全部分支并收集结果，最大并发受配置及平台上限 10 约束。聚合结果包含各分支的 `status` 与 `output/error`；部分分支失败后流程仍可继续，由下游条件决定补偿或汇总。按声明顺序聚合返回数组，按分支 ID 聚合返回对象。
 - `parallelFailFast` 独立关闭：当前 Mastra 版本无法满足活动 sibling 的 fail-fast 取消语义。旧草稿若使用该策略，需要明确改成 collect 后再发布或试跑；父流程主动取消仍会取消活动分支。
 - 条件节点可配置变量引用，默认由主表达式选择是/否；多路规则按顺序首次命中，末条可用 `true` 兜底，无命中明确失败。旧默认 true/false 形状修正为跟随主表达式，旧自定义分支保留规则语义。未选路径不会调用 Agent；汇合后需要统一数据时，可用变量节点接收实际活动路径的输入。

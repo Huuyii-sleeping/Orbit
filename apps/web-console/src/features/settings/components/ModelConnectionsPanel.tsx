@@ -114,7 +114,7 @@ export function ModelConnectionsPanel() {
             </p>
           ) : (
             <p className="draft-sub">
-              点击「编辑」可修改接口格式、模型、API 地址与密钥。修改后在 Agent 中选择新修订；已发布版本继续使用原配置。
+              点击「编辑」可修改接入方式、模型、API 地址与密钥。修改后在 Agent 中选择新修订；已发布版本继续使用原配置。
             </p>
           )}
           {catalog.deletedConnections?.length ? (

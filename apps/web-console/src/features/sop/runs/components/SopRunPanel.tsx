@@ -12,6 +12,7 @@ import type {
 } from "@orbit/workflow-core";
 import type { SopVersionSummary } from "../../../../api/index";
 import type { SopRunPhase } from "../use-sop-run";
+import { selectRunTraces } from "../run-trace";
 import { SopRunInterruptCard, type SopRunInterruptDecision } from "./SopRunInterruptCard";
 
 type InputField = { id: string; name: string; dataType: NodePort["dataType"]; required?: boolean; defaultValue?: unknown };
@@ -103,6 +104,9 @@ export function SopRunPanel(props: {
   mode: WorkflowRunMode;
   phase: SopRunPhase;
   draft: WorkflowDraft;
+  definition?: WorkflowDraft | null;
+  versionId?: string;
+  onSelectVersion?: (id: string) => void;
   selectedNode: WorkflowNode | null;
   run: WorkflowRunSnapshot | null;
   events: WorkflowRuntimeEvent[];
@@ -116,34 +120,36 @@ export function SopRunPanel(props: {
   onResume: (decision: SopRunInterruptDecision) => void;
   onClose: () => void;
 }) {
-  const workflowInputFields = useMemo(() => workflowFields(props.draft), [props.draft]);
+  const definition = props.definition === undefined ? props.draft : props.definition;
+  const workflowInputFields = useMemo(() => definition ? workflowFields(definition) : [], [definition]);
   const nodeInputFields = props.mode === "node-test" ? (props.selectedNode?.ports.inputs ?? []) : [];
-  const [inputs, setInputs] = useState<Record<string, string>>({});
-  const [nodeInputs, setNodeInputs] = useState<Record<string, string>>({});
-  const [versionId, setVersionId] = useState("");
+  // 以输入契约隔离表单；查看节点/刷新版本列表不会清空用户已填内容。
+  const inputKey = `${props.draft.id}:${props.mode}:${props.versionId ?? ""}:${JSON.stringify(workflowInputFields)}`;
+  const nodeKey = `${inputKey}:${props.selectedNode?.id ?? ""}`;
+  const [forms, setForms] = useState<Record<string, Record<string, string>>>({});
+  const inputs = forms[inputKey] ?? {};
+  const nodeInputs = forms[nodeKey] ?? {};
+  const versionId = props.versionId ?? props.run?.versionId ?? props.versions[0]?.id ?? "";
   const [localError, setLocalError] = useState("");
   const [traceSelection, setTraceSelection] = useState("");
 
-  useEffect(() => {
-    setInputs({});
-    setNodeInputs({});
-    setLocalError("");
-    setVersionId(props.versions[0]?.id ?? "");
-  }, [props.mode, props.selectedNode?.id, props.versions]);
-
+  useEffect(() => { setLocalError(""); }, [inputKey, nodeKey]);
   useEffect(() => {
     setTraceSelection("");
-    if (props.run?.versionId) setVersionId(props.run.versionId);
+    if (!props.run) return;
+    const values = Object.fromEntries(Object.entries(props.run.inputs).map(([key, value]) => [key,
+      typeof value === "string" ? value : JSON.stringify(value)]));
+    setForms((current) => ({ ...current, [inputKey]: values }));
   }, [props.run?.id]);
 
-  const requestedNodeId = traceSelection || props.selectedNode?.id;
-  const traceNodeId = (requestedNodeId && props.run?.nodeRuns[requestedNodeId] ? requestedNodeId : undefined)
-    ?? Object.values(props.run?.nodeRuns ?? {}).find((node) => node.status === "failed" || node.status === "running" || node.status === "waiting")?.nodeId
-    ?? Object.keys(props.run?.nodeRuns ?? {})[0];
-  const trace = traceNodeId ? props.run?.nodeRuns[traceNodeId] : undefined;
-  const failedResponse = trace?.status === "failed" ? props.events.flatMap((event) => event.type === "node.output" && event.nodeId === traceNodeId && event.delta ? [event.delta] : []).join("") : "";
-  const child = Object.values(props.run?.childRuns ?? {}).find((item) => item.parentNodeId === traceNodeId && item.agentVersion);
-  const canStart = (props.phase === "idle" || props.phase === "terminal" || props.phase === "error")
+  const traces = useMemo(() => props.run ? selectRunTraces(props.run, props.events, definition ?? { nodes: [] }) : [], [props.run, props.events, definition, props.draft]);
+  const trace = traces.find((item) => item.key === traceSelection)
+    ?? traces.find((item) => item.nodeId === props.selectedNode?.id && item.status === "failed")
+    ?? traces.find((item) => item.nodeId === props.selectedNode?.id)
+    ?? traces.find((item) => item.status === "failed" || item.status === "running" || item.status === "waiting")
+    ?? traces[0];
+  const failedResponse = trace?.status === "failed" ? trace.events.flatMap((event) => event.type === "node.output" && event.delta ? [event.delta] : []).join("") : "";
+  const canStart = Boolean(definition) && (props.phase === "idle" || props.phase === "terminal" || props.phase === "error")
     && (props.mode !== "production" || Boolean(versionId))
     && (props.mode !== "node-test" || Boolean(props.selectedNode));
 
@@ -187,15 +193,15 @@ export function SopRunPanel(props: {
             {props.history.map((item) => <option key={item.id} value={item.id}>{new Date(item.createdAt).toLocaleString("zh-CN")} · {statusLabel[item.status]} · {item.id.slice(0, 8)}</option>)}
           </select></label>
           {props.mode === "production" ? (
-            <label className="sop-run-field"><span>发布版本<b>*</b><code>immutable</code></span><select value={versionId} onChange={(event) => setVersionId(event.target.value)}>
+            <label className="sop-run-field"><span>发布版本<b>*</b><code>immutable</code></span><select aria-label="发布版本" value={versionId} disabled={props.phase === "running" || props.phase === "starting" || props.phase === "preparing"} onChange={(event) => props.onSelectVersion?.(event.target.value)}>
               <option value="">选择版本</option>
               {props.versions.map((version) => <option key={version.id} value={version.id}>v{version.version} · {version.contentHash.slice(0, 8)}</option>)}
             </select></label>
           ) : null}
           {props.mode === "production" && props.versions.length === 0 ? <div className="sop-run-empty">还没有可运行的发布版本。请先在右上角「发布」中创建不可变版本。</div> : null}
-          {workflowInputFields.map((field) => <InputControl key={`workflow-${field.id}`} field={field} value={inputs[field.id] ?? ""} onChange={(value) => setInputs((current) => ({ ...current, [field.id]: value }))} />)}
+          {workflowInputFields.map((field) => <InputControl key={`workflow-${field.id}`} field={field} value={inputs[field.id] ?? ""} onChange={(value) => setForms((current) => ({ ...current, [inputKey]: { ...current[inputKey], [field.id]: value } }))} />)}
           {props.mode === "node-test" ? <div className="sop-run-node-input-title"><FlaskConical aria-hidden="true" />{props.selectedNode ? `${props.selectedNode.label} 的节点输入` : "尚未选择节点"}</div> : null}
-          {nodeInputFields.map((field) => <InputControl key={`node-${field.id}`} field={field} value={nodeInputs[field.id] ?? ""} onChange={(value) => setNodeInputs((current) => ({ ...current, [field.id]: value }))} />)}
+          {nodeInputFields.map((field) => <InputControl key={`node-${field.id}`} field={field} value={nodeInputs[field.id] ?? ""} onChange={(value) => setForms((current) => ({ ...current, [nodeKey]: { ...current[nodeKey], [field.id]: value } }))} />)}
           {workflowInputFields.length === 0 && nodeInputFields.length === 0 && props.mode !== "production" ? <div className="sop-run-empty">当前运行不需要补充输入。</div> : null}
           <button type="button" className="sop-run-start" disabled={!canStart || props.phase === "preparing"} onClick={start}>
             {props.phase === "starting" || props.phase === "preparing" ? <RotateCcw className="spin" aria-hidden="true" /> : <Play aria-hidden="true" />}
@@ -222,17 +228,17 @@ export function SopRunPanel(props: {
 
         <div className="sop-run-trace">
           <div className="sop-run-section-title"><FlaskConical aria-hidden="true" /><span>节点 Trace</span></div>
-          {props.run ? <label className="sop-run-field"><span>查看节点</span><select aria-label="查看运行节点" value={traceNodeId ?? ""} onChange={(event) => setTraceSelection(event.target.value)}>{Object.values(props.run.nodeRuns).map((item) => <option key={item.nodeId} value={item.nodeId}>{props.draft.nodes.find((node) => node.id === item.nodeId)?.label ?? item.nodeId} · {statusLabel[item.status]}</option>)}</select></label> : null}
+          {props.run ? <label className="sop-run-field"><span>查看节点</span><select aria-label="查看运行节点" value={trace?.key ?? ""} onChange={(event) => setTraceSelection(event.target.value)}>{traces.map((item) => <option key={item.key} value={item.key}>{item.label} · {statusLabel[item.status]}</option>)}</select></label> : null}
           {!trace ? <div className="sop-run-empty">选择画布节点可查看本次输入、输出、日志、耗时与错误。</div> : (
             <>
               <div className="sop-run-trace-title"><strong>{trace.nodeId}</strong><span className={trace.status}>{statusLabel[trace.status] ?? trace.status}</span></div>
               <div className="sop-run-trace-meta"><span>attempt {trace.attempt}</span><span>{trace.durationMs === undefined ? "耗时 —" : `${trace.durationMs} ms`}</span></div>
-              {child?.agentVersion ? <label>Agent 固定版本<pre>{json(child.agentVersion)}</pre></label> : null}
+              {trace.agentVersion ? <label>Agent 固定版本<pre>{json(trace.agentVersion)}</pre></label> : null}
               <label>输入<pre>{json(trace.input)}</pre></label>
               <label>输出<pre>{json(trace.output)}</pre></label>
               {failedResponse ? <details><summary>模型原始响应</summary><pre>{failedResponse}</pre></details> : null}
-              {props.events.filter((event) => event.type === "node.log" && event.nodeId === trace.nodeId).map((event) => event.type === "node.log" ? <pre key={event.id}>{event.message}</pre> : null)}
-              {trace.error ? <div className="sop-run-error"><Ban aria-hidden="true" /><div><strong>{createAppError(trace.error).title}</strong><span>{getErrorMessage(trace.error)}</span><code>{trace.error.code} · node {trace.error.nodeId ?? trace.nodeId} · attempt {trace.error.attempt ?? trace.attempt}</code>{trace.error.details ? <details><summary>字段与运行诊断</summary><pre>{json(trace.error.details)}</pre></details> : null}</div></div> : null}
+              {trace.events.filter((event) => event.type === "node.log").map((event) => event.type === "node.log" ? <pre key={event.id}>{event.message}</pre> : null)}
+              {trace.error ? <div className="sop-run-error"><Ban aria-hidden="true" /><div><strong>{createAppError(trace.error).title}</strong><span>{getErrorMessage(trace.error)}</span><details><summary>原始错误详情</summary><pre>{json(trace.error)}</pre></details><code>{trace.error.code} · node {trace.error.nodeId ?? trace.nodeId} · attempt {trace.error.attempt ?? trace.attempt}</code>{trace.error.details ? <details><summary>字段与运行诊断</summary><pre>{json(trace.error.details)}</pre></details> : null}</div></div> : null}
             </>
           )}
         </div>

@@ -3,8 +3,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ModelCatalog } from "../../../../src/mastra/models/model-catalog.js";
+import { PROVIDER_REGISTRY } from "@mastra/core/llm";
 
 describe("models/model-catalog", () => {
+  it("接入目录完整复用框架注册表，兼容服务在最后且不暴露环境凭据", () => {
+    const providers = new ModelCatalog({ env: { DEEPSEEK_API_KEY: "never-return-this" } }).listProviders();
+    expect(providers.map((provider) => provider.id).sort()).toEqual([...Object.keys(PROVIDER_REGISTRY), "openai-compatible"].sort());
+    expect(providers.at(-1)).toMatchObject({ id: "openai-compatible", requiresBaseUrl: true });
+    expect(providers.find((provider) => provider.id === "deepseek")).toMatchObject({ name: "DeepSeek", defaultBaseUrl: "https://api.deepseek.com", requiresBaseUrl: false });
+    expect(providers.find((provider) => provider.id === "cloudflare-workers-ai")).toMatchObject({ requiresBaseUrl: true });
+    expect(providers.find((provider) => provider.id === "netlify")?.unavailableReason).toContain("Gateway");
+    for (const provider of providers) expect(Object.keys(provider).sort()).toEqual(["id", "name", "defaultBaseUrl", "requiresBaseUrl", "unavailableReason"].sort());
+    expect(JSON.stringify(providers)).not.toMatch(/never-return-this|apiKeyEnvVar|\$\{/);
+  });
+
   it("未配置默认模型时明确要求选择连接，不请求占位模型", () => {
     expect(() => new ModelCatalog({ env: {} }).resolve("unset-model")).toThrow("请选择模型连接");
   });

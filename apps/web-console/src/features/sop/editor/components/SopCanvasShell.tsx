@@ -1,6 +1,6 @@
 import { useReactFlow } from "@xyflow/react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { WorkflowRuntimeEvent } from "@orbit/workflow-core";
+import { useEffect, useRef, useState } from "react";
+import type { WorkflowNode } from "@orbit/workflow-core";
 import { useSopEditor } from "../use-sop-editor";
 import { useSopWorkflowReferences } from "../use-sop-workflow-references";
 import { useSopAgentReferences } from "../use-sop-agent-references";
@@ -9,6 +9,7 @@ import { SopInspector } from "./SopInspector";
 import { SopPalette } from "./SopPalette";
 import { SopToolbar } from "./SopToolbar";
 import { SopRunPanel } from "../../runs/components/SopRunPanel";
+import { SopRunCanvas } from "../../runs/components/SopRunCanvas";
 import { useSopRun } from "../../runs/use-sop-run";
 
 import type { SopCanvasProps } from "../sop-editor-types";
@@ -31,7 +32,8 @@ export function SopCanvasShell({
   saveState,
   saveMessage,
 }: SopCanvasProps) {
-  const editor = useSopEditor(initial);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const editor = useSopEditor(initial, previewOpen);
   const workflowReferences = useSopWorkflowReferences(
     editor.selectedNode?.data.node.kind === "builtin" &&
       editor.selectedNode.data.node.type === "subworkflow",
@@ -40,19 +42,13 @@ export function SopCanvasShell({
     editor.selectedNode?.data.node.kind === "builtin" &&
       editor.selectedNode.data.node.type === "agent",
   );
-  const handleRunEvent = useCallback(
-    (event: WorkflowRuntimeEvent) => {
-      editor.applyRunEvent(event);
-      if (event.type === "node.status" && event.status === "failed")
-        editor.focusNode(event.nodeId);
-    },
-    [editor.applyRunEvent, editor.focusNode],
-  );
   const run = useSopRun({
     draft: editor.currentDraft,
-    onEvent: handleRunEvent,
+    onEvent: () => {},
     onReset: editor.clearRunState,
   });
+  useEffect(() => { setPreviewOpen(run.open); }, [run.open]);
+  const [runSelectedNode, setRunSelectedNode] = useState<WorkflowNode | null>(null);
   const [interactionMode, setInteractionMode] = useState<"select" | "pan">(
     "select",
   );
@@ -72,6 +68,7 @@ export function SopCanvasShell({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (run.open) return;
       const target = event.target as HTMLElement | null;
       if (event.key === "Escape") {
         setLeftPanel(null);
@@ -104,7 +101,7 @@ export function SopCanvasShell({
       window.removeEventListener("keyup", release);
       window.removeEventListener("blur", blur);
     };
-  }, [flow]);
+  }, [flow, run.open]);
 
   useEffect(() => {
     if (editor.showJsonPanel) setInspectorOpen(true);
@@ -121,8 +118,8 @@ export function SopCanvasShell({
   }, [editor.dirtyRevision]);
 
   return (
-    <div className="sop-wrap sop-free-canvas">
-      <SopToolbar
+    <div className={`sop-wrap sop-free-canvas${run.open ? " is-run-preview" : ""}`}>
+      {run.open ? <header className="sop-run-preview-heading"><strong>只读运行预览</strong><span>{run.mode === "production" ? `发布版本 · ${run.versionId}` : "本次执行快照"}</span><button type="button" onClick={run.close}>返回编辑草稿</button></header> : <SopToolbar
         name={editor.name}
         summary={editor.summary}
         theme={theme}
@@ -152,9 +149,9 @@ export function SopCanvasShell({
         onTestNode={() => void run.prepare("node-test")}
         onRunDraft={() => void run.prepare("draft")}
         onRunProduction={() => void run.prepare("production")}
-      />
+      />}
       <div className="sop-editor-body">
-        <SopFloatingRail
+        {!run.open && <><SopFloatingRail
           leftPanel={leftPanel}
           inspectorOpen={inspectorOpen}
           runOpen={run.open}
@@ -198,8 +195,11 @@ export function SopCanvasShell({
             onClose={() => setLeftPanel(null)}
           />
         )}
+        </>}
         <div className="sop-workspace">
           <div className="sop-workspace-body">
+            {run.open ? run.definition ? <SopRunCanvas key={`${run.run?.id ?? "prepare"}:${run.versionId}:${run.mode}`} definition={run.definition} run={run.run} theme={theme} onSelect={setRunSelectedNode} /> : <div className="sop-run-definition-empty" role="status">{run.phase === "preparing" ? "正在读取运行定义…" : "没有可展示的运行定义。可返回编辑草稿，或在控制台选择发布版本。"}</div> : <>
+
             <div className="sop-main">
               <SopContainerScopeBar
                 crumbs={editor.scopeCrumbs}
@@ -262,13 +262,17 @@ export function SopCanvasShell({
               }}
               onClose={() => setInspectorOpen(false)}
             />
+          </>}
           </div>
           <SopRunPanel
             open={run.open}
             mode={run.mode}
             phase={run.phase}
             draft={editor.currentDraft()}
-            selectedNode={editor.selectedNode?.data.node ?? null}
+            definition={run.definition}
+            versionId={run.versionId}
+            onSelectVersion={(id) => { void run.selectVersion(id); }}
+            selectedNode={run.open ? runSelectedNode ?? (run.mode === "node-test" ? editor.selectedNode?.data.node ?? null : null) : null}
             run={run.run}
             events={run.events}
             versions={run.versions}
@@ -291,10 +295,10 @@ export function SopCanvasShell({
       </div>
       <footer className="sop-canvas-status">
         <span>
-          {editor.nodes.length} 个节点 / {editor.edges.length} 条连线
+          {run.open ? run.definition?.nodes.length ?? 0 : editor.nodes.length} 个节点 / {run.open ? run.definition?.edges.length ?? 0 : editor.edges.length} 条连线
         </span>
-        <span>{editor.scopePath.length ? "容器子流程" : "主流程"}</span>
-        <span>V 选择 · H 平移</span>
+        <span>{run.open ? "运行快照" : editor.scopePath.length ? "容器子流程" : "主流程"}</span>
+        <span>{run.open ? "只读 · 可选择节点查看 Trace" : "V 选择 · H 平移"}</span>
       </footer>
     </div>
   );

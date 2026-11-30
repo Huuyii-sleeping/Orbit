@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
-import { applyWorkflowRuntimeEventToSnapshot, type WorkflowRuntimeEvent } from "@orbit/workflow-core";
+import { applyWorkflowRuntimeEventToSnapshot, type WorkflowRuntimeEvent, type WorkflowDraft } from "@orbit/workflow-core";
 import { SopDatabase } from "../storage/sop-database.js";
 import type { WorkflowNodeRunSnapshot, WorkflowRunSnapshot, WorkflowRunsRepository } from "./workflow-runs.types.js";
 
@@ -53,7 +53,7 @@ export class SqliteWorkflowRunsRepository implements WorkflowRunsRepository {
     this.terminalRetentionMs = options?.terminalRetentionMs ?? DEFAULT_TERMINAL_RETENTION_MS;
   }
 
-  saveRun(run: WorkflowRunSnapshot): void {
+  saveRun(run: WorkflowRunSnapshot, definition?: WorkflowDraft): void {
     this.cleanupExpired();
     this.storage.database.transaction(() => {
       const current = this.storage.database.prepare("select status from workflow_runs where id = ?").get(run.id) as { status: string } | undefined;
@@ -87,8 +87,17 @@ export class SqliteWorkflowRunsRepository implements WorkflowRunsRepository {
         startedAt: run.startedAt ?? null,
         finishedAt: run.finishedAt ?? null,
       });
+      if (definition) this.storage.database.prepare("update workflow_runs set definition_json = ? where id = ? and definition_json is null")
+        .run(JSON.stringify(definition), run.id);
       for (const node of Object.values(run.nodeRuns)) this.saveNode(run.id, node);
     })();
+  }
+
+  /** 定义仅首次写入，运行状态更新不能替换原始流程。 */
+  getDefinition(runId: string): WorkflowDraft | null {
+    this.cleanupExpired();
+    const row = this.storage.database.prepare("select definition_json from workflow_runs where id = ?").get(runId) as { definition_json: string | null } | undefined;
+    return row?.definition_json ? JSON.parse(row.definition_json) as WorkflowDraft : null;
   }
 
   getRun(runId: string): WorkflowRunSnapshot | null {

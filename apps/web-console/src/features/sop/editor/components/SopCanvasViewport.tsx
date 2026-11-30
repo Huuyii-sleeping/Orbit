@@ -1,3 +1,5 @@
+import type { WorkflowRunSnapshot } from "@orbit/workflow-core";
+import { projectRunCanvas } from "../../runs/canvas-state";
 import { useEffect, useMemo, useRef } from "react";
 import {
   Background,
@@ -31,11 +33,15 @@ export function SopCanvasViewport({
   panMode,
   theme,
   onInspect,
+  readOnly = false,
+  run,
 }: {
   editor: ReturnType<typeof useSopEditor>;
   panMode: boolean;
   theme: ThemeMode;
   onInspect: () => void;
+  readOnly?: boolean;
+  run?: WorkflowRunSnapshot | null;
 }) {
   const lastCheck = useRef<{ valid: boolean; reason?: string } | null>(null);
   const initialized = useNodesInitialized();
@@ -93,11 +99,12 @@ export function SopCanvasViewport({
     // 统一批量测量；逐节点刷新会在同一帧覆盖受控节点的尺寸变更。
     updateNodeInternals([...geometry.ports.keys()]);
   }, [portKey, updateNodeInternals]);
-  const nodes = editor.nodes.map((node) => ({
+  const projected = run ? projectRunCanvas(editor.nodes, editor.edges, run) : editor;
+  const nodes = projected.nodes.map((node) => ({
     ...node,
     data: { ...node.data, portLayout: geometry.ports.get(node.id) },
   }));
-  const edges = editor.edges.map((e) => ({
+  const edges = projected.edges.map((e) => ({
     ...e,
     label:
       e.label ??
@@ -114,8 +121,8 @@ export function SopCanvasViewport({
   return (
     <div
       className={`sop-canvas ${panMode ? "is-pan-mode" : ""}`}
-      onDragOver={editor.onDragOver}
-      onDrop={editor.onDrop}
+      onDragOver={readOnly ? undefined : editor.onDragOver}
+      onDrop={readOnly ? undefined : editor.onDrop}
     >
       <ReactFlow<Node<SopFlowData>, Edge<SopFlowEdgeData>>
         onNodeClick={() => {
@@ -129,9 +136,9 @@ export function SopCanvasViewport({
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={editor.onNodesChange}
-        onEdgesChange={editor.onEdgesChange}
-        onConnect={editor.onConnect}
-        onReconnect={editor.onReconnect}
+        onEdgesChange={readOnly ? undefined : editor.onEdgesChange}
+        onConnect={readOnly ? undefined : editor.onConnect}
+        onReconnect={readOnly ? undefined : editor.onReconnect}
         isValidConnection={(connection) => {
           const result = editor.checkConnection(connection);
           lastCheck.current = result;
@@ -160,8 +167,8 @@ export function SopCanvasViewport({
             editor.setSelectedEdgeIds(new Set());
           }
         }}
-        onNodeDragStart={editor.onNodeDragStart}
-        onNodeDragStop={editor.onNodeDragStop}
+        onNodeDragStart={readOnly ? undefined : editor.onNodeDragStart}
+        onNodeDragStop={readOnly ? undefined : editor.onNodeDragStop}
         onNodeDoubleClick={(_, node) => {
           const n = node.data.node;
           if (
@@ -177,8 +184,8 @@ export function SopCanvasViewport({
         panOnScroll
         zoomOnScroll={false}
         zoomOnPinch
-        nodesDraggable={!panMode}
-        nodesConnectable={!panMode}
+        nodesDraggable={!readOnly && !panMode}
+        nodesConnectable={!readOnly && !panMode}
         elementsSelectable={!panMode}
         deleteKeyCode={null}
         minZoom={0.2}

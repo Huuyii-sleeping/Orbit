@@ -2,6 +2,7 @@ import { createAppError } from "../lib/errors/error-factory";
 import {
   isTerminalWorkflowRunStatus,
   isWorkflowDraft,
+  isWorkflowVersion,
   normalizeWorkflowDraft,
   type WorkflowDraft,
   type WorkflowDraftValidation,
@@ -122,6 +123,13 @@ export async function fetchSopVersions(
   return Array.isArray(response.data) ? response.data : [];
 }
 
+/** 读取所选发布版本的完整定义，供运行输入和只读预览使用。 */
+export async function fetchSopVersion(id: string, versionId: string): Promise<WorkflowVersion> {
+  const response = await requestJson<{ data?: unknown }>(`/api/sops/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}`);
+  if (!isWorkflowVersion(response.data)) throw createAppError(response.data, { code: "INVALID_RESPONSE" });
+  return response.data;
+}
+
 /** 从历史版本创建一份独立草稿。 */
 export async function createDraftFromSopVersion(
   id: string,
@@ -200,6 +208,12 @@ export async function fetchWorkflowRun(
     `/api/workflow-runs/${encodeURIComponent(runId)}`,
   );
   return workflowRun(response.data);
+}
+
+/** 读取启动时固定的流程定义；null 表示旧记录没有可恢复的快照。 */
+export async function fetchWorkflowRunDefinition(runId: string): Promise<WorkflowDraft | null> {
+  const response = await requestJson<{ data: unknown }>(`/api/workflow-runs/${encodeURIComponent(runId)}/definition`);
+  return response.data === null ? null : workflowDraft(response.data);
 }
 
 /** 取消运行并返回 Agent 当前快照。 */

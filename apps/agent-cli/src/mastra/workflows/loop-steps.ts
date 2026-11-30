@@ -16,11 +16,12 @@ type LoopLimits = {
   maxRuntimeMs: number;
 };
 
-function loopInstanceId(productRunId: string, containerId: string): string {
+function loopInstanceId(frame: MastraWorkflowFrame, containerId: string, iteration: number): string {
+  const parentPath = frame.containerId === containerId ? frame.executionPath.slice(0, -1) : frame.executionPath;
+  const parents = Object.entries(frame.containerContexts).filter(([id]) => id !== containerId)
+    .map(([id, context]) => [id, context.index, context.iteration]);
   const digest = createHash("sha256")
-    .update(productRunId)
-    .update("\0")
-    .update(containerId)
+    .update(JSON.stringify([frame.productRunId, parentPath, parents, containerId, iteration]))
     .digest("hex")
     .slice(0, 24);
   return `loop-${digest}`;
@@ -39,7 +40,7 @@ export async function prepareLoopFrame(
   const variables = Object.fromEntries(await Promise.all(node.config.initialVariables.map(async (variable) => (
     [variable.id, await context.resolveValue(variable.value)]
   ))));
-  const instanceId = loopInstanceId(parentFrame.productRunId, node.id);
+  const instanceId = loopInstanceId(parentFrame, node.id, 0);
   return withMastraWorkflowExecutionIdentity({
     ...parentFrame,
     containerContexts: {
@@ -55,6 +56,7 @@ export async function prepareLoopFrame(
   }, {
     containerId: node.id,
     instanceId,
+    iterationIndex: 0,
     executionPath: [...parentFrame.executionPath, node.id],
   });
 }
@@ -92,6 +94,8 @@ export async function advanceLoopFrame(
   }
   return {
     ...frame,
+    instanceId: loopInstanceId(frame, node.id, current.iteration + 1),
+    iterationIndex: current.iteration + 1,
     containerContexts: {
       ...frame.containerContexts,
       [node.id]: {

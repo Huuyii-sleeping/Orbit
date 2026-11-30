@@ -322,7 +322,8 @@ export function applyWorkflowRuntimeEventToSnapshot(
     };
   }
   let childRuns = run.childRuns;
-  if (event.childRunId) {
+  if (event.childRunId && (!childRuns?.[event.childRunId] || childRuns[event.childRunId].parentNodeId === event.nodeId)) {
+    // 子流程内部节点携带父 child identity 以便追踪，不能据此修改容器的生命周期。
     const child = childRuns?.[event.childRunId] ?? {
       childRunId: event.childRunId,
       parentNodeId: event.nodeId,

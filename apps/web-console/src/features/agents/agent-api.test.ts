@@ -27,6 +27,7 @@ describe("Agent 工作台 API", () => {
   it("配置经过保存与读取后保持模型、工具和输出约束", async () => {
     const configuration = {
       modelId: "analysis-model",
+      outputMode: "native" as const,
       allowedToolIds: ["read_file"],
       outputSchema: {
         type: "object",

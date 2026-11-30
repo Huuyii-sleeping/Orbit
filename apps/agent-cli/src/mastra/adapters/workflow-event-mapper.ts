@@ -113,9 +113,10 @@ function nativeLeafStepId(stepId: string): string {
   return stepId.split(".").at(-1) ?? stepId;
 }
 
-function eventIdentity(value: unknown, nodeId: string): WorkflowExecutionEventIdentity {
+function eventIdentity(value: unknown, nodeId: string, starting = false): WorkflowExecutionEventIdentity {
   if (!isFrame(value)) return {};
-  const recorded = value.nodeEventIdentities?.[nodeId];
+  // 开始事件携带的是上一轮输入 frame，不能沿用该节点已完成的 child identity。
+  const recorded = starting ? undefined : value.nodeEventIdentities?.[nodeId];
   const executionPath = recorded?.executionPath
     ?? (value.executionPath.at(-1) === nodeId ? value.executionPath : [...value.executionPath, nodeId]);
   return {
@@ -199,7 +200,8 @@ export class MastraWorkflowEventMapper {
   private readonly nativeRunId: string;
   private readonly productNodeIds?: Set<string>;
   private readonly controlStepNodeIds = new Map<string, string>();
-  private readonly internalParallelStepIds = new Set<string>();
+  private readonly internalControlStepIds = new Set<string>();
+  private readonly subworkflowNodeIds = new Set<string>();
   private readonly emitted = new Set<string>();
   private currentNodeId?: string;
 
@@ -211,7 +213,7 @@ export class MastraWorkflowEventMapper {
         for (const node of nodes) {
           this.productNodeIds!.add(node.id);
           if (node.kind === "parallel") {
-            for (const suffix of ["prepare", "dispatcher", "bounded-foreach"]) this.internalParallelStepIds.add(`${node.id}-${suffix}`);
+            for (const suffix of ["prepare", "dispatcher", "bounded-foreach"]) this.internalControlStepIds.add(`${node.id}-${suffix}`);
             this.controlStepNodeIds.set(`${node.id}-container`, node.id);
             this.controlStepNodeIds.set(`${node.id}-bounded-foreach`, node.id);
             this.controlStepNodeIds.set(`${node.id}-dispatcher`, node.id);
@@ -227,6 +229,8 @@ export class MastraWorkflowEventMapper {
             visit(node.body.nodes);
           }
           if (node.kind === "loop") {
+            // Loop 的计数/守卫步骤不是业务实例；body 节点仍保留每轮身份。
+            for (const suffix of ["prepare", "native-loop", "guard", "merge-from-initial"]) this.internalControlStepIds.add(`${node.id}-${suffix}`);
             this.controlStepNodeIds.set(`${node.id}-container`, node.id);
             this.controlStepNodeIds.set(`${node.id}-native-loop`, node.id);
             this.controlStepNodeIds.set(`${node.id}-prepare`, node.id);
@@ -235,6 +239,7 @@ export class MastraWorkflowEventMapper {
             visit(node.body.nodes);
           }
           if (node.kind === "subworkflow") {
+            this.subworkflowNodeIds.add(node.id);
             this.controlStepNodeIds.set(`${node.id}-container`, node.id);
             this.controlStepNodeIds.set(`${node.id}-prepare`, node.id);
             this.controlStepNodeIds.set(`${node.id}-merge-from-initial`, node.id);
@@ -259,7 +264,7 @@ export class MastraWorkflowEventMapper {
       throw new Error(`Mastra Workflow runId 不一致：expected ${this.nativeRunId}, received ${chunk.runId}`);
     }
     // 调度描述符和原生 foreach 的结果包含内部 frame；只公开容器及分支业务进度。
-    if ((chunk.type === "workflow-step-start" || chunk.type === "workflow-step-result") && this.internalParallelStepIds.has(nativeLeafStepId(chunk.payload.id))) return [];
+    if ((chunk.type === "workflow-step-start" || chunk.type === "workflow-step-result") && this.internalControlStepIds.has(nativeLeafStepId(chunk.payload.id))) return [];
     if (chunk.type === "workflow-start") return this.unique([{ type: "run.status", status: "running" }]);
     if (chunk.type === "workflow-canceled") return this.unique([{ type: "run.status", status: "cancelled" }]);
     if (chunk.type === "workflow-paused") return this.unique([{ type: "run.status", status: "waiting" }]);
@@ -270,7 +275,7 @@ export class MastraWorkflowEventMapper {
       const nodeId = this.productNodeId(chunk.payload.id);
       if (!nodeId) return [];
       this.currentNodeId = nodeId;
-      const identity = eventIdentity(chunk.payload.payload ?? chunk.payload.output, nodeId);
+      const identity = eventIdentity(chunk.payload.payload ?? chunk.payload.output, nodeId, true);
       return this.unique([{
         type: "node.status",
         nodeId,
@@ -303,6 +308,13 @@ export class MastraWorkflowEventMapper {
     if (chunk.type === "workflow-step-result") {
       const nodeId = this.productNodeId(chunk.payload.id);
       if (!nodeId) return [];
+      // prepare 只是进入容器，不代表整个子流程或循环已经成功。
+      if (nativeLeafStepId(chunk.payload.id) === `${nodeId}-prepare`) {
+        return this.subworkflowNodeIds.has(nodeId) ? this.unique([{
+          type: "node.status", nodeId, status: "running", attempt: 1,
+          ...eventIdentity(chunk.payload.output, nodeId),
+        }]) : [];
+      }
       this.currentNodeId = nodeId;
       // collect 将业务失败放进成功返回的 frame；原生 success 只表示收集步骤完成。
       const failure = isFrame(chunk.payload.output) ? chunk.payload.output.instanceFailure : undefined;

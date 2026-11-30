@@ -23,3 +23,6 @@
 .orbit-studio .model-delete-confirm .model-connection-actions { justify-content: flex-end; }
 .orbit-studio .model-deleted-list { margin-top: 20px; font-size: 13px; }
 .orbit-studio .model-deleted-list summary { cursor: pointer; color: var(--text-soft); }
+
+.orbit-studio .model-provider-select { display: grid; gap: 8px; }
+.orbit-studio .model-provider-select select { width: 100%; min-width: 0; text-overflow: ellipsis; }

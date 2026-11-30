@@ -112,6 +112,13 @@ export function mergeSubworkflowFrame(
   return {
     ...parentFrame,
     nodeOutputs: { ...parentFrame.nodeOutputs, [node.id]: nodeOutput },
+    // 恢复父 frame 时保留逻辑 child 的身份，让容器结束事件关闭正确的子运行。
+    nodeEventIdentities: { ...parentFrame.nodeEventIdentities, [node.id]: {
+      containerId: childFrame.containerId,
+      instanceId: childFrame.instanceId,
+      executionPath: childFrame.executionPath,
+      childRunId: childFrame.childRunId,
+    } },
     selectedPorts: { ...parentFrame.selectedPorts, [node.id]: [] },
   };
 }

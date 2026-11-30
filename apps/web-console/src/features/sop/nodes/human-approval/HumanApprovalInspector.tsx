@@ -1,6 +1,7 @@
 import { getErrorMessage } from "../../../../lib/errors/error-factory";
 import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { LOCAL_MANUAL_APPROVAL_POLICY_ID } from "@orbit/workflow-core";
 import type { NodeConfigInspectorProps } from "../types";
 import { StageECapabilityNotice } from "../stage-e/StageEContractInspector";
 import { TypedValueOrVariableInput } from "../shared/TypedValueOrVariableInput";
@@ -19,7 +20,11 @@ export function HumanApprovalInspector({ node, onChange, availableVariables }: N
   return (
     <>
       <StageECapabilityNotice type={node.type} />
-      <label className="sop-field"><span>审批策略 ID</span><input value={node.config.policyId} placeholder="policy-finance-review" onChange={(event) => updateConfig({ ...node.config, policyId: event.target.value })} /></label>
+      <label className="sop-field"><span>审批方式</span><select value={node.config.policyId} onChange={(event) => updateConfig({ ...node.config, policyId: event.target.value })}>
+        {node.config.policyId !== LOCAL_MANUAL_APPROVAL_POLICY_ID ? <option value={node.config.policyId}>原策略：{node.config.policyId || "未配置"}（不可发布）</option> : null}
+        <option value={LOCAL_MANUAL_APPROVAL_POLICY_ID}>本地人工确认</option>
+      </select></label>
+      <p className="sop-valid-item warn">在当前运行中确认或拒绝；适用于本地单用户工作台，不配置组织角色或多人审批。</p>
       <div className="sop-field-group-title">审批展示字段</div>
       {node.config.displayFields.map((field, index) => <div className="sop-approval-field-card" key={field.id}>
         <div className="sop-loop-variable-head"><code>{field.id}</code><button type="button" aria-label={`删除展示字段 ${field.label}`} onClick={() => updateConfig({ ...node.config, displayFields: node.config.displayFields.filter((_, itemIndex) => itemIndex !== index) })}><Trash2 aria-hidden="true" /></button></div>

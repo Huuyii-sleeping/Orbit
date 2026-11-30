@@ -42,7 +42,7 @@ export function AgentOutputFields({
     <section className="agent-output-fields">
       <div className="agent-output-summary">
         <strong>输出</strong>
-        <span>{custom ? "自定义结构化结果" : "文本 · 内置格式"}</span>
+        <span>{custom ? "自定义结构化结果" : "文本 · 内置格式"}{configuration.outputMode === "native" ? " · Mastra 结构化" : ""}</span>
       </div>
       <p className="draft-sub">
         默认返回文本结果，无需配置。给工作流传递指定字段时可自定义输出。
@@ -79,6 +79,15 @@ export function AgentOutputFields({
         >
           恢复内置文本格式
         </button>
+        <div className="field agent-output-mode">
+          <label htmlFor="agent-output-mode">输出约束方式</label>
+          <select id="agent-output-mode" className="input" value={configuration.outputMode ?? "prompt"}
+            onChange={(event) => onChange({ ...configuration, outputMode: event.target.value === "native" ? "native" : "prompt" })}>
+            <option value="prompt">兼容模式 · 提示词与结果校验</option>
+            <option value="native">Mastra 结构化输出</option>
+          </select>
+          <p className="draft-sub">兼容模式沿用现有行为。Mastra 模式将格式要求下发给模型，可能使用 JSON Schema、JSON 模式或受约束工具调用，仍会校验最终结果；不支持时会报错，不自动降级。发布后固定此设置。</p>
+        </div>
       </details>
     </section>
   );

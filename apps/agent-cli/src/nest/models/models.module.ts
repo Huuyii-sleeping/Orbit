@@ -14,6 +14,11 @@ class ModelConnectionsController {
     return { ok: true, ...this.catalog.listConnections() };
   }
 
+  @Get("providers")
+  providers() {
+    return { ok: true, providers: this.catalog.listProviders() };
+  }
+
   @Patch(":id")
   update(@Param("id") id: string, @Body() body: unknown, @Res() res: ServerResponse) {
     try {

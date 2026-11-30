@@ -68,6 +68,8 @@ export class AgentVersionService {
       toolPolicy: { allowedToolIds: config.allowedToolIds },
       skillPolicy: { bindings: profile.skills.map((skill) => ({ ...skill })) },
       outputSchema: config.outputSchema,
+      // 不给旧提示词模式追加字段，保持既有快照的内容哈希语义。
+      ...(config.outputMode === "native" ? { outputMode: config.outputMode } : {}),
     };
   }
 
