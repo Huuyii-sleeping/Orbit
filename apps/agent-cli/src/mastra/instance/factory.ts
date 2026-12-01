@@ -1,3 +1,4 @@
+import { createClient } from "@libsql/client";
 import path from "node:path";
 import { Mastra } from "@mastra/core/mastra";
 import { ConsoleLogger, LogLevel } from "@mastra/core/logger";
@@ -57,13 +58,15 @@ async function createMastraRuntime(options: MastraRuntimeOptions): Promise<Share
   const paths = resolveMastraRuntimePaths(options.root);
   const persistenceEnabled = options.persistenceEnabled ?? isLocalPersistenceEnabled();
   if (persistenceEnabled) await ensureMastraRuntimePaths(paths);
-  const storage = new LibSQLStore({
-    id: "orbit-mastra-storage-v1",
-    url: persistenceEnabled ? paths.databaseUrl : ":memory:",
-  });
+  const client = createClient({ url: persistenceEnabled ? paths.databaseUrl : ":memory:", timeout: 5_000 });
+  // 同一连接负责框架存储与数据库触发器，避免额外 DDL 连接造成关闭时 journal 切换锁冲突。
+  const storage = new LibSQLStore({ id: "orbit-mastra-storage-v1", client });
   try {
+    for (const pragma of ["journal_mode=WAL", "busy_timeout=5000", "synchronous=NORMAL", "temp_store=MEMORY", "cache_size=-16000", "mmap_size=134217728"]) {
+      await client.execute(`PRAGMA ${pragma}`);
+    }
     await storage.init();
-    if (persistenceEnabled) await installWorkflowSnapshotBudget(paths.databaseUrl);
+    if (persistenceEnabled) await installWorkflowSnapshotBudget(client);
   } catch (error) {
     await storage.close();
     throw error;
