@@ -181,6 +181,13 @@ export class AgentProxyService {
     });
   }
 
+  /** 组织聊天 SSE 与启动请求分离，断开仅取消订阅。 */
+  organizationChatStream(sessionId: string, runId: string, cursor: string, signal: AbortSignal) {
+    return this.fetchStream(upstreamUrl(this.agentBaseUrl, `/organization-chat/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/events`, `?cursor=${cursor}&stream=true`), {
+      method: "GET", headers: { Accept: "text/event-stream" }, signal,
+    });
+  }
+
   async proxyEventStream(req: IncomingMessage, res: ServerResponse, search: string): Promise<void> {
     const controller = new AbortController();
     const close = () => controller.abort();

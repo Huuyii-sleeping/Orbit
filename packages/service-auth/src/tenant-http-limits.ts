@@ -16,6 +16,8 @@ export const TENANT_HTTP_LIMITS = Object.freeze({
 
 function requestGroup(req: Request) {
   const path = new URL(req.originalUrl ?? req.url, "http://localhost").pathname.toLowerCase().replace(/\/+$/, "");
+  if (req.method === "POST" && /\/(?:organization-sessions|organization-chat)\/[^/]+\/runs\/[^/]+\/cancel$/.test(path)) return "control";
+  if (req.method === "POST" && /\/(?:organization-sessions|organization-chat)\/[^/]+\/(?:messages|compact)$/.test(path)) return "execution";
   if (req.method === "POST" && /\/workflow-runs\/[^/]+\/(?:cancel|resume)$/.test(path)) return "control";
   if (req.method === "POST" && /\/workflow-runs\/?$/.test(path)) return "execution";
   return req.method === "GET" || req.method === "HEAD" ? "read" : "write";
@@ -53,7 +55,7 @@ export function createTenantHttpLimits(): { middleware: RequestHandler; close():
         if (groupError) { next(groupError); return; }
         if (res.destroyed || res.writableEnded) return;
         const path = new URL(req.originalUrl ?? req.url, "http://localhost").pathname.toLowerCase().replace(/\/+$/, "");
-        if (req.method !== "GET" || !/\/workflow-runs\/[^/]+\/events$/.test(path)) { next(); return; }
+        if (req.method !== "GET" || !/(?:\/workflow-runs\/[^/]+|\/(?:organization-sessions|organization-chat)\/[^/]+\/runs\/[^/]+)\/events$/.test(path)) { next(); return; }
         const count = tenantStreams.get(key) ?? 0;
         if (count >= TENANT_HTTP_LIMITS.tenantStreams || streams >= TENANT_HTTP_LIMITS.globalStreams) {
           res.setHeader("Retry-After", "5");

@@ -36,7 +36,12 @@ export function createAgentTenantMiddleware(mode: AgentDeploymentMode, token: st
     const allowed = route === "POST /workflow-runs"
       || /^GET \/workflow-runs\/[^/%]+(?:\/events)?$/.test(route)
       || /^POST \/workflow-runs\/[^/%]+\/(?:cancel|resume)$/.test(route);
-    if (!allowed) {
+    const chatAllowed = process.env.AGENT_SAAS_CHAT_ACCESS === "restricted" && (
+      /^POST \/organization-chat\/[^/%]+\/(?:messages|compact)$/.test(route)
+      || /^GET \/organization-chat\/[^/%]+\/(?:history|runs\/[^/%]+(?:\/events)?)$/.test(route)
+      || /^POST \/organization-chat\/[^/%]+\/runs\/[^/%]+\/cancel$/.test(route)
+      || /^DELETE \/organization-chat\/[^/%]+$/.test(route));
+    if (!allowed && !chatAllowed) {
       writeJson(res, 403, { ok: false, error: { code: "SAAS_CAPABILITY_NOT_ISOLATED", message: "This capability is unavailable in shared SaaS mode" } });
       return;
     }

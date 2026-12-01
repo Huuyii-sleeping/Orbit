@@ -18,10 +18,22 @@ const identityAllowed = new Set([
 const changes = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /** 只开放已经完成组织归属、权限和运行隔离验收的纯数据 Workflow API。 */
-function isAllowedSaasRoute(method: string, pathname: string, workflowAccess: boolean, modelAccess: boolean): boolean {
+function isAllowedSaasRoute(method: string, pathname: string, workflowAccess: boolean, modelAccess: boolean, chatAccess: boolean, skillAccess: boolean): boolean {
   const route = `${method} ${pathname}`;
   if (identityAllowed.has(route)) return true;
   if (!workflowAccess) return false;
+  if (skillAccess && (/^(GET|POST) \/api\/organization-skills$/.test(route)
+    || /^GET \/api\/organization-skills\/[^/]+(?:\/package)?$/.test(route)
+    || /^POST \/api\/organization-skills\/[^/]+\/publish$/.test(route))) return true;
+  if (chatAccess && (/^(GET|POST) \/api\/organization-sessions$/.test(route)
+    || /^(GET|DELETE) \/api\/organization-sessions\/[^/%]+$/.test(route)
+    || /^PATCH \/api\/organization-sessions\/[^/%]+\/visibility$/.test(route)
+    || /^GET \/api\/organization-sessions\/[^/%]+\/(?:history|runs\/[^/%]+(?:\/events)?)$/.test(route)
+    || /^POST \/api\/organization-sessions\/[^/%]+\/(?:messages|compact|runs\/[^/%]+\/cancel)$/.test(route))) return true;
+  if (chatAccess && (/^(GET|POST) \/api\/organization-agents$/.test(route)
+    || /^(PUT|GET) \/api\/organization-agents\/[^/%]+$/.test(route)
+    || /^GET \/api\/organization-agents\/[^/%]+\/versions$/.test(route)
+    || /^POST \/api\/organization-agents\/[^/%]+\/versions$/.test(route))) return true;
   if (modelAccess && (/^(GET|POST) \/api\/organization-model-connections$/.test(route)
     || /^(GET|PATCH|DELETE) \/api\/organization-model-connections\/[^/%]+$/.test(route)
     || /^POST \/api\/organization-model-connections\/[^/%]+\/restore$/.test(route)
@@ -89,7 +101,7 @@ export function createIdentityHttp(config: Extract<IdentityConfig, { mode: "saas
       writeJson(res, 401, errorPayload("AUTH_REQUIRED", "Sign in is required"));
       return;
     }
-    if (!isAllowedSaasRoute(req.method, url.pathname, config.workflowAccess === "restricted", config.modelAccess === "restricted")) {
+    if (!isAllowedSaasRoute(req.method, url.pathname, config.workflowAccess === "restricted", config.modelAccess === "restricted", config.chatAccess === "restricted", config.skillAccess === "restricted")) {
       writeJson(res, 403, errorPayload("SAAS_CAPABILITY_NOT_ISOLATED", "This capability is unavailable in shared SaaS mode"));
       return;
     }
@@ -108,7 +120,7 @@ export function createIdentityHttp(config: Extract<IdentityConfig, { mode: "saas
         return;
       }
     }
-    if (req.method === "GET" && /^\/api\/workflow-runs\/[^/%]+\/events$/.test(url.pathname) && !protectSessionStream(store, res)) {
+    if (req.method === "GET" && (/^\/api\/workflow-runs\/[^/%]+\/events$/.test(url.pathname) || /^\/api\/organization-sessions\/[^/%]+\/runs\/[^/%]+\/events$/.test(url.pathname)) && !protectSessionStream(store, res)) {
       writeJson(res, 401, errorPayload("AUTH_REQUIRED", "Sign in is required"));
       return;
     }

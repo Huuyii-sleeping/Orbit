@@ -170,7 +170,7 @@ describe.skipIf(!process.env.ORBIT_KEYCLOAK_FIXTURE_PATH)("真实 Keycloak Organ
     await keycloak.setRoles("bob", ["viewer"]);
     await keycloak.logout("bob");
     const downgraded = await keycloak.login(baseURL, "bob");
-    expect(await (await request(downgraded, "/api/auth/session")).json()).toMatchObject({ roles: ["viewer"], permissions: ["workflow.read"] });
+    expect(await (await request(downgraded, "/api/auth/session")).json()).toMatchObject({ roles: ["viewer"], permissions: ["workflow.read", "session.read", "agent.read", "skill.read"] });
     expect((await request(downgraded, `/api/workflow-runs/${runId}/resume`, decision)).status).toBe(403);
 
     // 高频查询压满当前组织的读取窗口后，仍保留控制请求及其他组织的读取额度。

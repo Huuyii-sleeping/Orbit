@@ -12,7 +12,7 @@ const identity = verifiedIdentityFromClaims({
 describe("组织操作权限", () => {
   it("管理员权限不会随组织切换带入另一个组织；旧会话没有角色时无业务权限", () => {
     expect(organizationAccess(identity).permissions).toContain("workflow.publish");
-    expect(organizationAccess({ ...identity, selectedTenantId: "org-b" })).toEqual({ roles: ["viewer"], permissions: ["workflow.read"] });
+    expect(organizationAccess({ ...identity, selectedTenantId: "org-b" })).toEqual({ roles: ["viewer"], permissions: ["workflow.read", "session.read", "agent.read", "skill.read"] });
     expect(organizationAccess({ ...identity, organizations: [{ id: "org-a", alias: "alpha" }] }).permissions).toEqual([]);
     expect(() => organizationAccess({ ...identity, selectedTenantId: "org-x" })).toThrow();
   });
@@ -21,11 +21,11 @@ describe("组织操作权限", () => {
     const access = (roles: string[]) => organizationAccess(verifiedIdentityFromClaims({
       iss: identity.issuer, sub: identity.subject, organization: { alpha: { id: "org-a" } }, orbit_org_roles: { "org-a": roles },
     })).permissions;
-    expect(access(["editor"])).toEqual(["workflow.read", "workflow.edit", "workflow.run", "model.read", "model.use"]);
-    expect(access(["publisher"])).toEqual(["workflow.read", "workflow.publish"]);
-    expect(access(["operator"])).toEqual(["workflow.read", "workflow.run", "workflow.cancel", "model.read", "model.use"]);
-    expect(access(["approver"])).toEqual(["workflow.read", "workflow.approve"]);
-    expect(access(["editor", "approver"])).toEqual(["workflow.read", "workflow.edit", "workflow.run", "workflow.approve", "model.read", "model.use"]);
+    expect(access(["editor"])).toEqual(["workflow.read", "workflow.edit", "workflow.run", "model.read", "model.use", "session.read", "session.create", "session.manage", "session.send", "agent.read", "agent.edit", "skill.read", "skill.edit", "skill.use"]);
+    expect(access(["publisher"])).toEqual(["workflow.read", "workflow.publish", "session.read", "agent.read", "agent.publish", "skill.read", "skill.publish", "skill.use"]);
+    expect(access(["operator"])).toEqual(["workflow.read", "workflow.run", "workflow.cancel", "model.read", "model.use", "session.read", "session.create", "session.manage", "session.send", "agent.read", "agent.edit", "skill.read", "skill.edit", "skill.use"]);
+    expect(access(["approver"])).toEqual(["workflow.read", "workflow.approve", "session.read", "agent.read", "skill.read"]);
+    expect(access(["editor", "approver"])).toEqual(["workflow.read", "workflow.edit", "workflow.run", "workflow.approve", "model.read", "model.use", "session.read", "session.create", "session.manage", "session.send", "agent.read", "agent.edit", "skill.read", "skill.edit", "skill.use"]);
   });
 
   it("缺少权限上下文直接拒绝，单独建立租户上下文不会获得操作授权", () => {

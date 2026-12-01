@@ -14,6 +14,8 @@ import { resolveIdentityConfig, type IdentityOptions } from "./identity/identity
 import type { BrowserIdentityConfiguration } from "@orbit/runtime-contracts";
 import { ModelInvocationsService } from "./models/model-invocations.service.js";
 import { mountModelRuntimeHttp } from "./models/model-runtime-http.js";
+import { mountSessionRuntimeHttp } from "./sessions/session-runtime-http.js";
+import { OrganizationSessionsService } from "./sessions/organization-sessions.service.js";
 
 export type BffServerOptions = AppModuleOptions & IdentityOptions;
 
@@ -24,13 +26,16 @@ export async function createBffHttpServer(options: BffServerOptions): Promise<Se
   const saas = identityConfig.mode === "saas" ? createIdentityHttp(identityConfig) : undefined;
   const traffic = saas ? createTenantHttpLimits() : undefined;
   try {
-    const app = await NestFactory.create<NestExpressApplication>(AppModule.register({ ...options, requireTenantContext: !!saas }), { logger: ["error"] });
+    const app = await NestFactory.create<NestExpressApplication>(AppModule.register({ ...options, requireTenantContext: !!saas,
+      organizationSkillsEnabled: identityConfig.mode === "saas" && identityConfig.skillAccess === "restricted",
+      organizationChatEnabled: identityConfig.mode === "saas" && identityConfig.chatAccess === "restricted" }), { logger: ["error"] });
     // 公开最小能力，让 Web 在装配业务模块前决定登录与受限入口；不泄露 IdP 配置。
     const expressApp: Express = app.getHttpAdapter().getInstance();
     if (identityConfig.mode === "saas" && identityConfig.modelAccess === "restricted") {
       const token = resolveAgentServiceToken(options);
       if (!token) throw new Error("Model runtime requires service credentials");
       mountModelRuntimeHttp(expressApp, app.get(ModelInvocationsService), token);
+      if (identityConfig.chatAccess === "restricted") mountSessionRuntimeHttp(expressApp, app.get(OrganizationSessionsService), token);
     }
     expressApp.get("/api/auth/config", (_req, res) => {
       if (saas) markSaasResponse(res);

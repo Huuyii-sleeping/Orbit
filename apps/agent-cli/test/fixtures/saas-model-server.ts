@@ -16,7 +16,7 @@ export async function runSaasModelFixture(port = 0) {
   const resolver = new OrganizationWorkflowModelResolver({
     control: new ModelInvocationClient(MODEL_CONTROL_BASE_URL, AGENT_SERVICE_TOKEN),
     keys: new OrganizationModelKeyReader({ baseURL: OPENBAO_ADDR, mount: OPENBAO_MODEL_MOUNT, tokenFile: OPENBAO_EXECUTOR_TOKEN_FILE }),
-    timeoutMs: 2_000,
+    timeoutMs: process.env.ORBIT_CHAT_SMOKE === "1" ? 8_000 : 2_000,
     proxy: (input) => createModelEgressProxy({ ...input, transport: {
       request: (url, options) => request(new URL(`${url.pathname}${url.search}`, ORBIT_FIXTURE_MODEL_ORIGIN), options), close: () => {},
     } }),

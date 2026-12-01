@@ -93,4 +93,16 @@ M2 已接通 [组织模型连接与 OpenBao](organization-model-connections.md)�
 
 BFF `BFF_SAAS_MODEL_ACCESS=restricted` 与 Agent `AGENT_SAAS_MODEL_ACCESS=restricted` 为两个独立开关，默认均 disabled；BFF 同时要求受限 Workflow 已启用。模型控制面路径只在显式启用后进入 OIDC/同源/组织权限边界；Agent 的本机模型配置 API 仍拒绝租户访问。内部 `/internal/models/*` 仅接受服务 Bearer 和可信租户 header，浏览器 Cookie 不具备此权限，应限制在服务网络。
 
-真实 Keycloak、HTTPS、BFF、独立 Agent、OpenBao 与 Mastra/模型协议 fixture 全链已通过本机验收。供应商为隔离 fixture，未调用收费模型；目标部署的 OpenBao 认证续期与恢复、真实供应商、网络与容量继续由 M6/M7 验收。模型管理页面、聊天、Memory、Agent 工具与技能尚未开放，不能因 M2 完成就扩大到完整工作台。
+真实 Keycloak、HTTPS、BFF、独立 Agent、OpenBao 与 Mastra/模型协议 fixture 全链已通过本机验收。供应商为隔离 fixture，未调用收费模型；目标部署的 OpenBao 认证续期与恢复、真实供应商、网络与容量继续由 M6/M7 验收。模型管理页面与完整聊天工作台未开放，Agent 工具/技能尚待 M4 隔离；M3 的独立聊天 API 见下文，不能因 M2 完成就扩大到完整工作台。
+
+## M3 聊天入口与会话可见性
+
+M3 为组织聊天新增独立 /api/organization-sessions 和无工具配置 /api/organization-agents，详见 [会话与 Memory](organization-sessions-and-memory.md)。BFF_SAAS_CHAT_ACCESS=restricted 必须建立在受限模型和 Workflow 开关之上；Agent 另需 AGENT_SAAS_CHAT_ACCESS=restricted，两端默认 disabled。旧本机 /api/sessions、/chat 和全局 Memory API 不因此开放。
+
+会话默认个人私有，只有创建者可显式共享或收回；组织管理员也不能查询他人私聊。共享给同组织具有 session.read 的成员，发送/压缩/取消另需 session.send 与 model.use。消息、历史、摘要、运行和事件共用同一个会话授权边界，Mastra resource/thread 从服务端可信身份派生。
+
+SSE 的注销、切换组织、到期与后通道撤销复用实际 OIDC 会话检查；共享收回、删除和会话保留期到期另有持续校验。连接关闭只停止订阅，显式取消才终止已授权运行。后台模型使用发起时可信服务身份，最终结果仍由最新可见性控制；不将用户浏览器 Cookie 转发给模型或 OpenBao。
+
+## M4 说明型技能入口
+
+本轮只增加独立 `/api/organization-skills` 与组织 Agent 的固定说明型绑定。`BFF_SAAS_SKILL_ACCESS` 默认 disabled，显式 restricted 依赖受限聊天/模型/Workflow；公共发布仅由平台 CLI 维护。旧 Skill Hub、文件、Bash、代码、HTTP 和 MCP 执行不因新入口而开放。详见 [说明型技能](organization-instruction-skills.md)。

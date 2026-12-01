@@ -16,6 +16,11 @@ import { createTestDraft } from "../unit/sops/test-fixtures.js";
 import { createTestHttpsProxy } from "../../../../scripts/test-https-proxy.mjs";
 import { startModelProvider } from "../../../agent-cli/test/fixtures/model-provider.js";
 import { ORGANIZATION_WORKFLOW_APPROVAL_POLICY } from "../../src/identity/workflow-approval-policy.js";
+import { organizationSkillFixture, verifyOrganizationSkills } from "../helpers/organization-skills-live.js";
+import { SopDatabase } from "../../src/storage/sop-database.js";
+import { OrganizationSkillsRepository } from "../../src/skills/organization-skills.repository.js";
+import { verifyOrganizationChat } from "../helpers/organization-chat-live.js";
+import Database from "better-sqlite3";
 
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { try { await cleanupFixture(cleanup); } finally { vi.unstubAllEnvs(); } });
@@ -59,6 +64,7 @@ describe.skipIf(process.env.ORBIT_MODEL_SMOKE !== "1")("M2 真实身份、凭据
       const child = spawn(process.execPath, ["--import", createRequire(import.meta.url).resolve("tsx"), "--input-type=module", "--eval",
         `import { runSaasModelFixture } from ${JSON.stringify(entry)}; const server = await runSaasModelFixture(${port}); console.log('READY:' + server.address().port);`], {
         cwd: root, env: { ...process.env, AGENT_SERVICE_TOKEN: serviceToken, AGENT_MODE: "saas", MODEL_CONTROL_BASE_URL: baseURL,
+          AGENT_SAAS_CHAT_ACCESS: process.env.ORBIT_CHAT_SMOKE === "1" ? "restricted" : "disabled",
           OPENBAO_EXECUTOR_TOKEN_FILE: executorFile, ORBIT_FIXTURE_MODEL_ORIGIN: providerURL,
           TSX_TSCONFIG_PATH: fileURLToPath(new URL("../../../agent-cli/tsconfig.json", import.meta.url)) }, stdio: ["ignore", "pipe", "pipe"],
       });
@@ -72,9 +78,17 @@ describe.skipIf(process.env.ORBIT_MODEL_SMOKE !== "1")("M2 真实身份、凭据
       return { child, baseURL: url, output: () => output };
     };
     let agent = await startAgent(); cleanup.push(() => stopAgent(agent.child));
+    let publicReference = "";
+    if (process.env.ORBIT_SKILL_SMOKE === "1") {
+      const platform = new SopDatabase({ sopDataRoot: join(root, "sops") });
+      try { publicReference = new OrganizationSkillsRepository(platform).importPublic(organizationSkillFixture("1.0.0", "M4_PUBLIC_REFERENCE_GUIDE")).reference; }
+      finally { platform.onModuleDestroy(); }
+    }
     const bff = await createBffHttpServer({ agentBaseUrl: agent.baseURL, agentServiceToken: serviceToken, filePath: join(root, "business.json"), sopDataRoot: join(root, "sops"), skillDataRoot: join(root, "skills"),
       identity: { mode: "saas", baseURL, issuerBaseURL: identity.issuer, jwksURL: `${identity.issuer}/protocol/openid-connect/certs`, clientID: identity.clientID, clientSecret: identity.clientSecret,
-        sessionSecret: "d".repeat(64), sessionStorePath: join(root, "sessions.sqlite"), workflowAccess: "restricted", modelAccess: "restricted" } });
+        sessionSecret: "d".repeat(64), sessionStorePath: join(root, "sessions.sqlite"), workflowAccess: "restricted", modelAccess: "restricted",
+        skillAccess: process.env.ORBIT_SKILL_SMOKE === "1" ? "restricted" : "disabled",
+        chatAccess: process.env.ORBIT_CHAT_SMOKE === "1" ? "restricted" : "disabled" } });
     cleanup.push(() => new Promise<void>((resolve, reject) => { bff.closeAllConnections(); bff.close((error) => error ? reject(error) : resolve()); }));
     backend = await listenHttp(bff);
     const alice = await identity.login(baseURL, "alice"); const bob = await identity.login(baseURL, "bob"); const mallory = await identity.login(baseURL, "mallory");
@@ -164,6 +178,28 @@ describe.skipIf(process.env.ORBIT_MODEL_SMOKE !== "1")("M2 真实身份、凭据
     expect(resumed.data).toMatchObject({ status: "failed", error: { code: "MODEL_CONNECTION_DELETED" } });
     expect(upstream.requests).toHaveLength(beforeResume);
     expect((await api(alice, "/api/organization-model-connections/usage/today")).data).toMatchObject({ calls: 7, known: 4, unknown: 3 });
+    if (process.env.ORBIT_CHAT_SMOKE === "1") {
+      expect((await api(alice, `/api/organization-model-connections/${created.data.id}/restore`, { expectedRevision: 5 })).status).toBe(200);
+      const skillReferences = process.env.ORBIT_SKILL_SMOKE === "1" ? await verifyOrganizationSkills({ alice, bob, mallory, api, publicReference, modelReference: created.data.reference, betaModelReference: betaModel.data.reference }) : undefined;
+      await verifyOrganizationChat({
+        skillReferences, expectedPublicSkillText: skillReferences ? "M4_PUBLIC_REFERENCE_GUIDE" : undefined, expectedSkillText: skillReferences ? "M4_PINNED_ORGANIZATION_GUIDE_V1" : undefined, forbiddenSkillText: "M4_NEW_VERSION_MUST_NOT_REPLACE_V1", baseURL, alice, bob, mallory, api, modelReference: created.data.reference, state: upstream.state, requests: upstream.requests,
+        restart: async () => { await stopAgent(agent.child); agent = await startAgent(oldPort); },
+        loginEditor: async () => { await identity.setRoles("bob", ["editor"]); return identity.login(baseURL, "bob"); },
+        logoutEditor: () => identity.logout("bob"),
+      });
+      await expect.poll(async () => {
+        const metadata = new Database(join(root, "sops", "workflows.sqlite"), { readonly: true });
+        try { return metadata.prepare("select count(*) as n from organization_sessions where deleted_at is not null and memory_cleaned_at is null").get(); }
+        finally { metadata.close(); }
+      }, { timeout: 12_000 }).toEqual({ n: 0 });
+      const memoryDatabase = new Database(join(root, ".runtime", "mastra", "v1", "mastra.db"), { readonly: true });
+      try {
+        expect(memoryDatabase.prepare("select count(*) as n from mastra_threads where resourceId like 'session-memory:%'").get()).toEqual({ n: 0 });
+        expect(memoryDatabase.prepare("select count(*) as n from mastra_messages where resourceId like 'session-memory:%'").get()).toEqual({ n: 0 });
+      } finally { memoryDatabase.close(); }
+      const remaining = JSON.parse(await readFile(join(root, ".runtime", "organization-chat.json"), "utf8"));
+      expect(remaining.sessions).toEqual({}); expect(Object.keys(remaining.purged)).toHaveLength(1);
+    }
     for (const secret of [keys.alpha, keys.beta, bffToken, executorToken]) expect(agent.output()).not.toContain(secret);
     const inspect = async (directory: string): Promise<void> => {
       for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -176,5 +212,5 @@ describe.skipIf(process.env.ORBIT_MODEL_SMOKE !== "1")("M2 真实身份、凭据
       }
     };
     await inspect(root); // 包含产品 SQLite、WAL、Runtime journal/snapshot 和框架日志。
-  }, 120_000);
+  }, process.env.ORBIT_CHAT_SMOKE === "1" ? 240_000 : 120_000);
 });

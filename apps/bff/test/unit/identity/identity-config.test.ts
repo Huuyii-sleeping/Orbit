@@ -7,6 +7,18 @@ const env = {
 };
 
 describe("identity configuration", () => {
+  it("说明型技能默认关闭，必须依赖受限聊天且不能通过未知配置打开", () => {
+    expect(resolveIdentityConfig({}, env)).toMatchObject({ skillAccess: "disabled" });
+    expect(() => resolveIdentityConfig({}, { ...env, BFF_SAAS_SKILL_ACCESS: "all" })).toThrow("BFF_SAAS_SKILL_ACCESS");
+    expect(() => resolveIdentityConfig({}, { ...env, BFF_SAAS_SKILL_ACCESS: "restricted" })).toThrow("requires restricted chat");
+    expect(resolveIdentityConfig({}, { ...env, BFF_SAAS_SKILL_ACCESS: "restricted", BFF_SAAS_CHAT_ACCESS: "restricted", BFF_SAAS_MODEL_ACCESS: "restricted", BFF_SAAS_WORKFLOW_ACCESS: "restricted" })).toMatchObject({ skillAccess: "restricted" });
+  });
+  it("聊天默认关闭，只能在已开启组织模型时显式启用", () => {
+    expect(resolveIdentityConfig({}, env)).toMatchObject({ chatAccess: "disabled" });
+    expect(() => resolveIdentityConfig({}, { ...env, BFF_SAAS_CHAT_ACCESS: "all" })).toThrow("BFF_SAAS_CHAT_ACCESS");
+    expect(() => resolveIdentityConfig({}, { ...env, BFF_SAAS_CHAT_ACCESS: "restricted" })).toThrow("requires restricted model");
+    expect(resolveIdentityConfig({}, { ...env, BFF_SAAS_CHAT_ACCESS: "restricted", BFF_SAAS_MODEL_ACCESS: "restricted", BFF_SAAS_WORKFLOW_ACCESS: "restricted" })).toMatchObject({ chatAccess: "restricted" });
+  });
   it("模型是独立受限开关，不能在 Workflow 关闭时启用", () => {
     expect(resolveIdentityConfig({}, env)).toMatchObject({ modelAccess: "disabled" });
     expect(() => resolveIdentityConfig({}, { ...env, BFF_SAAS_MODEL_ACCESS: "restricted" })).toThrow("requires restricted");

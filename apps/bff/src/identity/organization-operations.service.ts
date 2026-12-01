@@ -9,10 +9,10 @@ export interface OrganizationOperationDetail {
   interruptId?: string;
   idempotencyKeyHash?: string;
   decision?: "approve" | "reject";
-  mutation?: "draft.create" | "draft.save" | "draft.delete" | "draft.import" | "draft.from-version" | "draft.from-template" | "template.save" | "template.delete" | "model.create" | "model.update" | "model.delete" | "model.restore";
+  mutation?: "draft.create" | "draft.save" | "draft.delete" | "draft.import" | "draft.from-version" | "draft.from-template" | "template.save" | "template.delete" | "model.create" | "model.update" | "model.delete" | "model.restore" | "session.create" | "session.share" | "session.delete" | "session.message" | "session.compact" | "session.cancel" | "agent.create" | "agent.update" | "agent.publish" | "skill.upload" | "skill.publish";
 }
 
-type OperationResource = { type: "workflow" | "run" | "template" | "model-connection"; id: string };
+type OperationResource = { type: "workflow" | "run" | "template" | "model-connection" | "session" | "agent" | "skill"; id: string };
 
 /** 业务层权限入口与持久化操作审计；本地模式由数据库装配显式决定。 */
 @Injectable()

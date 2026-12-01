@@ -9,6 +9,16 @@ import { OrganizationModelKeyReader } from "../../services/organization-model-ke
 import { createModelEgressProxy } from "../../services/model-egress-proxy.js";
 import { ModelExecutionError } from "../../services/model-execution-error.js";
 import { ModelSecretRedactor } from "../../services/model-secret-redactor.js";
+import type { AgentInputMessage } from "@orbit/runtime-contracts";
+
+/** 工作流与会话共用的无工具模型执行面，统一经过组织额度、凭据和网络出口。 */
+export type OrganizationTextRequest = {
+  reference: string; runId: string; nodeId: string; instructions?: string; messages: AgentInputMessage[];
+  signal: AbortSignal; onDelta(delta: string): void; temperature?: number;
+};
+export interface OrganizationTextGenerator {
+  generateText(input: OrganizationTextRequest): Promise<{ text: string; usage?: AgentUsage }>;
+}
 
 class OrganizationGateway extends ModelsDevGateway {
   constructor(connection: OrganizationModelConnectionRevision, private readonly url: string) {
@@ -31,13 +41,18 @@ export class OrganizationWorkflowModelResolver implements MastraWorkflowAgentRes
   }) {}
 
   async stream(input: Parameters<MastraWorkflowAgentResolver["stream"]>[0]) {
-    requireServiceTenant();
     const config = input.node.config as LlmNodeConfig;
-    if (Buffer.byteLength(`${config.systemPrompt ?? ""}\n${input.prompt}`, "utf8") > limits.promptBytes) throw new ModelExecutionError("MODEL_INPUT_LIMIT");
-    if (!/^org-connection:[a-f0-9-]{36}$/.test(config.model)) throw new ModelExecutionError("MODEL_CONTROL_UNAVAILABLE");
+    return this.generateText({ reference: config.model, runId: input.runId, nodeId: input.node.id,
+      instructions: config.systemPrompt, messages: [{ role: "user", content: input.prompt }], signal: input.signal, onDelta: input.onDelta, temperature: config.temperature });
+  }
+
+  async generateText(input: OrganizationTextRequest) {
+    requireServiceTenant();
+    if (Buffer.byteLength(`${input.instructions ?? ""}\n${input.messages.map((message) => message.content).join("\n")}`, "utf8") > limits.promptBytes) throw new ModelExecutionError("MODEL_INPUT_LIMIT");
+    if (!/^org-connection:[a-f0-9-]{36}$/.test(input.reference)) throw new ModelExecutionError("MODEL_CONTROL_UNAVAILABLE");
     const timeoutMs = Math.max(1, Math.min(this.options.timeoutMs ?? limits.timeoutMs, limits.timeoutMs));
     const timeout = AbortSignal.timeout(timeoutMs); const signal = AbortSignal.any([input.signal, timeout]);
-    const invocation = await this.options.control.begin({ reference: config.model, runId: input.runId, nodeId: input.node.id }, signal);
+    const invocation = await this.options.control.begin({ reference: input.reference, runId: input.runId, nodeId: input.nodeId }, signal);
     let proxy: Awaited<ReturnType<typeof createModelEgressProxy>> | undefined;
     let report: OrganizationModelCompletion = { outcome: "failed", errorCode: "MODEL_UPSTREAM_ERROR" };
     let result: { text: string; usage?: AgentUsage } | undefined;
@@ -51,9 +66,9 @@ export class OrganizationWorkflowModelResolver implements MastraWorkflowAgentRes
       const gateway = new OrganizationGateway(invocation.connection, proxy.baseURL);
       // SDK 与 Mastra 仅持有一次性回环地址和占位密钥；真实 Key 仅在出口注入。
       const model = await gateway.resolveLanguageModel({ providerId: invocation.connection.provider, modelId: invocation.connection.modelId, apiKey: "orbit-proxy-placeholder" });
-      const agent = new Agent({ id: invocation.id, name: "Organization workflow model", instructions: config.systemPrompt ?? "Execute this workflow LLM step.", model, tools: {}, maxRetries: 0 });
-      const output = await agent.stream(input.prompt, { abortSignal: signal, activeTools: [], maxSteps: 1,
-        modelSettings: { maxOutputTokens: limits.maxOutputTokens, maxRetries: 0, ...(config.temperature === undefined ? {} : { temperature: config.temperature }) } });
+      const agent = new Agent({ id: invocation.id, name: "Organization model", instructions: input.instructions ?? "Execute this request.", model, tools: {}, maxRetries: 0 });
+      const output = await agent.stream(input.messages as never, { abortSignal: signal, activeTools: [], maxSteps: 1,
+        modelSettings: { maxOutputTokens: limits.maxOutputTokens, maxRetries: 0, ...(input.temperature === undefined ? {} : { temperature: input.temperature }) } });
       const redactor = new ModelSecretRedactor(apiKey);
       for await (const chunk of output.fullStream) {
         if (chunk.type === "error") throw proxy.failure() ?? new ModelExecutionError();

@@ -120,6 +120,10 @@ export async function createKeycloakFixture(configPath: string, bffURL: string) 
         } });
       },
       removeMembership: async (username: string) => { await api(`${prefix}/organizations/${orgs[username === "mallory" ? "beta" : "alpha"]}/members/${users[username]}`, "DELETE"); },
-      logout: async (username: string) => { await api(`${prefix}/users/${users[username]}/logout`, "POST"); } };
+      logout: async (username: string) => {
+        // Keycloak 的用户批量 logout 在多会话时仅观察到一个 sid 通知；逐会话使用官方 API，逐个验证后通道撤销。
+        const sessions = await (await api(`${prefix}/users/${users[username]}/sessions`)).json() as Array<{ id: string }>;
+        for (const session of sessions) await api(`${prefix}/sessions/${encodeURIComponent(session.id)}`, "DELETE");
+      } };
   } catch (error) { await close(); throw error; }
 }

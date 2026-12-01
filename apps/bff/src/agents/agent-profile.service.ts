@@ -1,4 +1,4 @@
-import { AgentConfigurationError, normalizeAgentConfiguration, type AgentConfiguration } from "@orbit/workflow-core";
+import { AgentConfigurationError, normalizeAgentConfiguration, type AgentConfiguration, type AgentVersionSkillBinding } from "@orbit/workflow-core";
 import { Inject, Injectable } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { AgentProfileRepository } from "./agent-profile.repository.js";
@@ -7,12 +7,7 @@ import type { SkillRegistryItem } from "../skills/skill-types.js";
 import type { SkillRegistrySource, SkillSourceType } from "../skills/skill-types.js";
 
 /** Version-locked skill binding persisted on an agent profile. */
-export type AgentSkillBinding = {
-  skillId: string;
-  version: string;
-  sourceType: SkillSourceType;
-  registrySource: SkillRegistrySource;
-};
+export type AgentSkillBinding = AgentVersionSkillBinding;
 
 /** User-managed agent profile persisted by the BFF business store. */
 export type AgentProfile = {
@@ -158,6 +153,7 @@ function cleanAgentSkillBindings(value: unknown, legacySkillIds: string[]): Agen
       skillId,
       version: cleanOptionalText(record.version, 40),
       sourceType,
+      ...(typeof record.packageSha256 === "string" && /^[a-f0-9]{64}$/.test(record.packageSha256) ? { packageSha256: record.packageSha256 } : {}),
       registrySource: cleanRegistrySource(record.registrySource, sourceType),
     });
   }

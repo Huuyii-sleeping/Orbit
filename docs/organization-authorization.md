@@ -190,3 +190,13 @@ v9 增加只追加的 `organization_audit_events`，记录发布、启动、取�
 新增代码入口：[组织操作授权与审计](../apps/bff/src/identity/organization-operations.service.ts)、[v9 迁移](../apps/bff/src/storage/migrations/organization-authorization.ts)、[SOP service](../apps/bff/src/sops/sops.service.ts)、[Workflow service](../apps/bff/src/workflow-runs/workflow-runs.service.ts)。
 
 HTTP 授权 smoke 使用真实 Nest 装配与测试宿主提供的固定可信身份，验证 controller/service 和 403 映射；它不会改变生产 OIDC 白名单，也不替代 M1-D 的完整登录执行链路。
+
+## M3 会话与组织 Agent 授权
+
+session.read/create/manage/send 分别对应读取获准会话、创建、管理自己的会话、调用聊天/摘要或取消。只有 creator 可共享、收回或删除，admin 不能绕过私有边界。editor/operator/admin 可创建、发送与管理；其他角色只读取自己或显式共享给组织的会话。创建、发送和压缩另要求 model.use。
+
+agent.read/edit/publish 控制无工具 Agent 的配置与固定版本。editor/operator 可编辑，publisher 可发布，admin 具有全部权限。发布使用服务端快照、可信 createdBy 和 revision 校验，拒绝工具和跨组织模型引用；说明型技能仅可在 M4 独立开关下绑定已发布的固定版本与哈希。组织 Agent 与本地工作台接口分开，不能因配置入口开放而调用未隔离工具。
+
+会话可见性在 BFF 和 Agent 每次访问时复查，SSE 同时绑定实际 OIDC 会话并持续检查共享状态。聊天启动、压缩和取消记录可信 actor 与幂等键摘要，消息正文和摘要不进入业务审计。默认 BFF_SAAS_CHAT_ACCESS 与 AGENT_SAAS_CHAT_ACCESS 均为 disabled，部署须显式启用。详见 [组织会话与 Memory](organization-sessions-and-memory.md)。
+
+M4 说明型技能增加 skill.read/edit/publish/use，权限矩阵、公共维护边界和固定绑定见 [说明型技能](organization-instruction-skills.md)。不授予脚本、文件或网络执行权限。

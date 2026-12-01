@@ -28,6 +28,7 @@ import { MastraThreadMappingRepository } from "../storage/thread-mapping-reposit
 import { collectMastraBoundarySecrets, redactMastraBoundaryValue } from "./redaction.js";
 import { ORBIT_PRODUCT_RUN_ID_KEY } from "../tools/tool-execution-adapter.js";
 import { MastraAgentEventMapper } from "./agent-event-mapper.js";
+import { assertLocalSessionAccess } from "../../service-api/sessions.js";
 
 export type {
   MastraAgentExecutionResolver,
@@ -130,6 +131,7 @@ export class MastraAgentRuntimeAdapter implements AgentRuntimePort {
   }
 
   async generate(command: GenerateAgentCommand): Promise<AgentRunResult> {
+    assertLocalSessionAccess();
     const runId = command.runId ?? randomUUID();
     const existing = await this.runs.get(runId);
     if (existing) {
@@ -143,6 +145,7 @@ export class MastraAgentRuntimeAdapter implements AgentRuntimePort {
   }
 
   stream(command: StreamAgentCommand): AsyncIterable<AgentRuntimeEvent> {
+    assertLocalSessionAccess();
     if ((command.sinceId ?? 0) > 0 && !command.runId) {
       throw new RuntimePortError("RUNTIME_NOT_FOUND", "Agent 事件重放必须提供 runId。");
     }
@@ -151,11 +154,13 @@ export class MastraAgentRuntimeAdapter implements AgentRuntimePort {
     return this.observe(runId, command.sinceId ?? 0);
   }
 
-  getRun(runId: string): Promise<AgentRunSnapshot | null> {
+  async getRun(runId: string): Promise<AgentRunSnapshot | null> {
+    assertLocalSessionAccess();
     return this.runs.get(runId);
   }
 
   async cancel(command: CancelAgentRunCommand): Promise<AgentRunSnapshot> {
+    assertLocalSessionAccess();
     const snapshot = await this.runs.get(command.runId);
     if (!snapshot) throw new RuntimePortError("RUNTIME_NOT_FOUND", `Agent run ${command.runId} 不存在。`);
     if (isTerminal(snapshot.status)) {

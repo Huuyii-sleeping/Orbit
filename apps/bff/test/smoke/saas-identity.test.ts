@@ -149,6 +149,8 @@ describe("SaaS identity and shared database boundary", () => {
     expect(await publicConfig.json()).toEqual({ ok: true, mode: "saas", workflowAccess: "disabled" });
     expect(publicConfig.headers.get("cache-control")).toBe("no-store");
     expect(publicConfig.headers.get("access-control-allow-origin")).toBeNull();
+    expect((await fetch(`${baseURL}/api/organization-skills`, { headers })).status).toBe(403);
+    expect((await fetch(`${baseURL}/api/organization-skills`, { method: "POST", headers: { ...headers, Origin: baseURL, "Content-Type": "application/json" }, body: "{}" })).status).toBe(403);
     const session = await fetch(`${baseURL}/api/auth/session`, { headers });
     expect(await session.json()).toMatchObject({ issuer, tenantId: "org-a", roles: ["admin"], permissions: expect.arrayContaining(["workflow.approve", "workflow.publish"]) });
     const switched = await fetch(`${baseURL}/api/auth/tenant`, {
@@ -162,9 +164,9 @@ describe("SaaS identity and shared database boundary", () => {
     expect(await staleRequest.json()).toMatchObject({ error: { code: "ORGANIZATION_CONTEXT_CHANGED" } });
     const foreignSubject = browserOrganizationContext({ issuer, user: { subject: "different-user" }, tenantId: "org-b" });
     expect((await fetch(`${baseURL}/api/auth/session`, { headers: { ...headers, "X-Orbit-Organization-Context": foreignSubject } })).status).toBe(409);
-    expect(await switched.json()).toEqual({ ok: true, tenantId: "org-b", roles: ["viewer"], permissions: ["workflow.read"] });
+    expect(await switched.json()).toEqual({ ok: true, tenantId: "org-b", roles: ["viewer"], permissions: ["workflow.read", "session.read", "agent.read", "skill.read"] });
     expect(await (await fetch(`${baseURL}/api/auth/session?roles=admin&tenantId=org-a`, { headers })).json())
-      .toMatchObject({ tenantId: "org-b", roles: ["viewer"], permissions: ["workflow.read"] });
+      .toMatchObject({ tenantId: "org-b", roles: ["viewer"], permissions: ["workflow.read", "session.read", "agent.read", "skill.read"] });
     // 管理员角色不能越过未完成隔离的能力白名单。
     expect((await fetch(`${baseURL}/api/workflow-runs/run/events`, { headers })).status).toBe(403);
     expect(state.upstreamHits).toBe(0);
@@ -181,7 +183,7 @@ describe("SaaS identity and shared database boundary", () => {
     state.organizationRoles = { "org-a": ["viewer"] };
     const downgraded = await login(baseURL, issuer);
     expect(await (await fetch(`${baseURL}/api/auth/session`, { headers: { Cookie: downgraded.jar.header() } })).json())
-      .toMatchObject({ roles: ["viewer"], permissions: ["workflow.read"] });
+      .toMatchObject({ roles: ["viewer"], permissions: ["workflow.read", "session.read", "agent.read", "skill.read"] });
     // 声明为固定会话快照；变更 IdP 角色本身不会主动推送到已有会话。
     expect(await (await fetch(`${baseURL}/api/auth/session`, { headers: oldHeaders })).json()).toMatchObject({ roles: ["admin"] });
     const token = await new SignJWT({ sid: "sid-1", events: { "http://schemas.openid.net/event/backchannel-logout": {} } })

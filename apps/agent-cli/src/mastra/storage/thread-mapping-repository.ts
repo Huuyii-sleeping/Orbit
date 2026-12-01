@@ -3,6 +3,8 @@ import { RuntimePortError } from "@orbit/runtime-contracts";
 import { isLocalPersistenceEnabled } from "../../config/runtime-config.js";
 import { JsonFileRepository } from "./json-file-repository.js";
 import { resolveMastraRuntimePaths } from "./paths.js";
+import { currentServiceTenant, matchesServiceTenant, type ServiceTenantIdentity } from "@orbit/service-auth";
+import { assertSessionMemoryOwnership, sessionMemoryStorageId } from "@orbit/service-auth/sessions";
 
 /** Orbit resource/thread 与 Mastra Memory identity 的不可变映射。 */
 export type MastraThreadMapping = {
@@ -12,6 +14,7 @@ export type MastraThreadMapping = {
   mastraResourceId: string;
   mastraThreadId: string;
   createdAt: number;
+  tenant?: ServiceTenantIdentity;
 };
 
 type ThreadMappingEnvelope = {
@@ -33,10 +36,12 @@ export class MastraThreadMappingRepository {
   }
 
   async bind(input: Omit<MastraThreadMapping, "createdAt">): Promise<MastraThreadMapping> {
+    const key = sessionMemoryStorageId("mapping", input.threadId, input);
     let mapping: MastraThreadMapping | null = null;
     await this.repository.update((envelope) => {
-      const current = envelope.records[input.threadId];
+      const current = envelope.records[key];
       if (current) {
+        if (!matchesServiceTenant(current.tenant)) throw new RuntimePortError("RUNTIME_OWNERSHIP_CONFLICT", "Memory ownership does not match");
         this.assertOwnership(current, input);
         if (
           current.mastraResourceId !== input.mastraResourceId ||
@@ -47,31 +52,35 @@ export class MastraThreadMappingRepository {
         mapping = current;
         return;
       }
-      mapping = { ...input, createdAt: Date.now() };
-      envelope.records[input.threadId] = mapping;
+      const tenant = currentServiceTenant();
+      mapping = { ...input, createdAt: Date.now(), ...(tenant ? { tenant: { ...tenant } } : {}) };
+      envelope.records[key] = mapping;
     });
     return mapping!;
   }
 
   async get(input: { ownerId: string; resourceId: string; threadId: string }): Promise<MastraThreadMapping | null> {
-    const mapping = (await this.repository.read()).records[input.threadId];
-    if (!mapping) return null;
+    const key = sessionMemoryStorageId("mapping", input.threadId, input);
+    const mapping = (await this.repository.read()).records[key];
+    if (!mapping || !matchesServiceTenant(mapping.tenant)) return null;
     this.assertOwnership(mapping, input);
     return mapping;
   }
 
   async list(input: { ownerId: string; resourceId: string }): Promise<MastraThreadMapping[]> {
+    assertSessionMemoryOwnership(input);
     return Object.values((await this.repository.read()).records).filter(
-      (mapping) => mapping.ownerId === input.ownerId && mapping.resourceId === input.resourceId,
+      (mapping) => matchesServiceTenant(mapping.tenant) && mapping.ownerId === input.ownerId && mapping.resourceId === input.resourceId,
     );
   }
 
   async delete(input: { ownerId: string; resourceId: string; threadId: string }): Promise<void> {
+    const key = sessionMemoryStorageId("mapping", input.threadId, input);
     await this.repository.update((envelope) => {
-      const current = envelope.records[input.threadId];
-      if (!current) return;
+      const current = envelope.records[key];
+      if (!current || !matchesServiceTenant(current.tenant)) return;
       this.assertOwnership(current, input);
-      delete envelope.records[input.threadId];
+      delete envelope.records[key];
     });
   }
 

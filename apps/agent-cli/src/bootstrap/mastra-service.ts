@@ -24,6 +24,10 @@ import { ToolServiceExecutionPort } from "../tools/tool-execution-port.js";
 import { createBuiltinWorkflowExecutorRegistry } from "../workflows/executors/index.js";
 import { createOrganizationModelResolver } from "./organization-models.js";
 import type { MastraWorkflowAgentResolver } from "../mastra/workflows/agent-executor.js";
+import type { OrganizationTextGenerator } from "../mastra/models/organization-model-resolver.js";
+import { SessionAccessClient } from "../services/session-access-client.js";
+import { OrganizationChatService } from "../services/organization-chat-service.js";
+import { resolveAgentServiceToken } from "@orbit/service-auth";
 
 const MASTRA_RUNTIME_VERSION = "1.52.1";
 
@@ -31,12 +35,20 @@ const MASTRA_RUNTIME_VERSION = "1.52.1";
 export async function createMastraAgentService(
   deps: Pick<AgentAppRuntimeDeps, "toolService" | "modelPolicyService" | "model" | "promptSource">,
   host: AgentHost,
-  options: { organizationModels?: MastraWorkflowAgentResolver } = {},
+  options: { organizationModels?: MastraWorkflowAgentResolver & Partial<OrganizationTextGenerator> } = {},
 ): Promise<AgentService> {
   const organizationModels = options.organizationModels ?? createOrganizationModelResolver();
   const modelCatalog = new ModelCatalog();
   const shared = await getOrCreateMastraRuntime();
   const memory = new MastraMemoryRuntimeAdapter(shared.memory);
+  const chatAccess = process.env.AGENT_SAAS_CHAT_ACCESS ?? "disabled";
+  if (chatAccess !== "disabled" && chatAccess !== "restricted") throw new Error("AGENT_SAAS_CHAT_ACCESS must be disabled or restricted");
+  let organizationChat: OrganizationChatService | undefined;
+  if (chatAccess === "restricted") {
+    const token = resolveAgentServiceToken(); const baseURL = process.env.MODEL_CONTROL_BASE_URL;
+    if (!token || !baseURL || !organizationModels?.generateText) throw new Error("Organization chat requires organization model and control configuration");
+    organizationChat = new OrganizationChatService({ memory, access: new SessionAccessClient(baseURL, token), models: { generateText: (input) => organizationModels.generateText!(input) } });
+  }
   const productTools = new ToolServiceExecutionPort(deps.toolService, memory);
   const tools = new MastraToolExecutionAdapter(productTools);
   const agentRegistry = new MastraAgentDefinitionRegistry({ mastra: shared.mastra });
@@ -83,6 +95,7 @@ export async function createMastraAgentService(
   });
   const gateway: RuntimeGateway = createRuntimeGateway({ agent, workflow, tools, memory });
   return new AgentService(deps, host, {
+    organizationChat,
     runtimeGateway: gateway,
     runtimeInfo: async () => ({
       mode: "mastra-only",

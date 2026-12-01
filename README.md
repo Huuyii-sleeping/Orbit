@@ -29,6 +29,10 @@ Web 只访问 BFF 的 `/api/*`。产品层使用共享契约，Mastra 的内部�
 
 M2 已接通组织模型管理、固定引用、OpenBao 独立凭据、无工具 LLM 执行、SSRF 出口和调用额度，详见 [组织模型连接说明](docs/organization-model-connections.md)。两端模型开关默认关闭，目标部署验收后再显式启用。
 
+M3 的私有/显式组织共享聊天、历史、摘要、SSE 和删除保留期见 [组织会话与 Memory](docs/organization-sessions-and-memory.md)。服务端提供独立 API，两端聊天开关默认关闭，不扩大本机工作台入口。
+
+M4 本轮限定组织说明型技能：安全上传、独立公共/私有目录、固定发布与聊天绑定；文件、代码和网络执行继续关闭，详见 [说明型技能](docs/organization-instruction-skills.md)。
+
 服务端后续开发按 [Server 开发路线与进度](docs/server-development-roadmap.md) 推进，文档包含当前状态、阶段任务、验收条件和代码入口，可在侧边栏打开并随开发更新。
 
 服务端按进程内模块组织，现有部署和端口保持不变：

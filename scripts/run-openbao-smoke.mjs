@@ -33,17 +33,17 @@ try {
     env: { ...process.env, NODE_ENV: "test", ORBIT_OPENBAO_FIXTURE_PATH: configPath }, timeout: 120_000, maxBuffer: 2_097_152,
   });
   process.stdout.write(result.stdout); process.stderr.write(result.stderr);
-  if (process.argv.includes("--identity")) {
+  if (process.argv.includes("--identity") || process.argv.includes("--chat") || process.argv.includes("--skills")) {
     console.info("Verifying complete M2 identity and model execution path...");
-    const identity = await exec("pnpm", ["exec", "node", "scripts/run-keycloak-smoke.mjs", "--models"], {
-      env: { ...process.env, ORBIT_OPENBAO_FIXTURE_PATH: configPath }, timeout: 300_000, maxBuffer: 4_194_304,
+    const identity = await exec("pnpm", ["exec", "node", "scripts/run-keycloak-smoke.mjs", "--models", ...((process.argv.includes("--chat") || process.argv.includes("--skills")) ? ["--chat"] : []), ...(process.argv.includes("--skills") ? ["--skills"] : [])], {
+      env: { ...process.env, ORBIT_OPENBAO_FIXTURE_PATH: configPath }, timeout: 600_000, maxBuffer: 4_194_304,
     });
     process.stdout.write(identity.stdout); process.stderr.write(identity.stderr);
   }
 } catch (error) {
   if (error.stdout) process.stdout.write(error.stdout);
   if (error.stderr) process.stderr.write(error.stderr);
-  console.error("OpenBao smoke failed:", error.message); process.exitCode = 1;
+  console.error("OpenBao smoke failed:", error.message, { code: error.code, signal: error.signal, killed: error.killed }); process.exitCode = 1;
 } finally {
   if (started) {
     try { await exec("docker", ["rm", "--force", name]); }

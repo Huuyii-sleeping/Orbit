@@ -12,6 +12,10 @@
     "./openbao": {
       "types": "./dist/openbao-model-client.d.ts",
       "import": "./dist/openbao-model-client.js"
+    },
+    "./sessions": {
+      "types": "./dist/session-memory.d.ts",
+      "import": "./dist/session-memory.js"
     }
   },
   "files": ["dist"],

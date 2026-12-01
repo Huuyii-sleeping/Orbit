@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { AgentHost } from "../../../src/host/agent-host.js";
 import { createAgentSessionRecord } from "../../../src/service-api/sessions.js";
 import { SessionStore } from "../../../src/service-api/session-store.js";
+import { runWithServiceTenant } from "@orbit/service-auth";
 let tempDir = "";
 
 afterEach(async () => {
@@ -15,6 +16,20 @@ afterEach(async () => {
 });
 
 describe("host/agent-host", () => {
+  it("租户上下文不能读取或覆盖本机旧聊天缓存，即使已知会话 ID", async () => {
+    tempDir = await mkdtemp(path.join(tmpdir(), "agent-host-tenant-"));
+    const store = new SessionStore(path.join(tempDir, ".sessions")); const host = new AgentHost(store);
+    const session = await host.createSession();
+    await runWithServiceTenant({ issuer: "https://id.example", tenantId: "alpha", subject: "alice" }, async () => {
+      expect(() => host.getSession(session.id)).toThrowError(expect.objectContaining({ code: "SESSION_SCOPE_REQUIRED" }));
+      expect(() => host.listSessions()).toThrowError(expect.objectContaining({ code: "SESSION_SCOPE_REQUIRED" }));
+      expect(() => host.createSessionSync()).toThrowError(expect.objectContaining({ code: "SESSION_SCOPE_REQUIRED" }));
+      await expect(store.load(session.id)).rejects.toMatchObject({ code: "SESSION_SCOPE_REQUIRED" });
+      await expect(store.save(session)).rejects.toMatchObject({ code: "SESSION_SCOPE_REQUIRED" });
+      await expect(store.delete(session.id)).rejects.toMatchObject({ code: "SESSION_SCOPE_REQUIRED" });
+    });
+    expect(host.getSession(session.id)).not.toBeNull();
+  });
   it("持久化压缩后的 Memory 指向，但不将运行锁恢复成永久 busy", async () => {
     tempDir = await mkdtemp(path.join(tmpdir(), "agent-host-compact-"));
     const store = new SessionStore(path.join(tempDir, ".sessions"));

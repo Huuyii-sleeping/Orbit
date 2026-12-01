@@ -16,6 +16,8 @@ export interface IdentityOptions {
     workflowAccess?: "disabled" | "restricted";
     /** 模型控制面单独开关；启用前必须配置 Agent/OpenBao 与受控出口。 */
     modelAccess?: "disabled" | "restricted";
+    chatAccess?: "disabled" | "restricted";
+    skillAccess?: "disabled" | "restricted";
   };
   filePath?: string;
 }
@@ -32,6 +34,8 @@ export type IdentityConfig = { mode: "local" } | {
   sessionStorePath: string;
   workflowAccess: "disabled" | "restricted";
   modelAccess: "disabled" | "restricted";
+  chatAccess: "disabled" | "restricted";
+  skillAccess: "disabled" | "restricted";
 };
 
 /** 在创建数据库和目录前解析配置；配置错误不包含原值，避免泄漏秘密。 */
@@ -59,8 +63,14 @@ export function resolveIdentityConfig(options: IdentityOptions = {}, env: NodeJS
   const modelAccess = explicit?.modelAccess ?? env.BFF_SAAS_MODEL_ACCESS ?? "disabled";
   if (modelAccess !== "disabled" && modelAccess !== "restricted") throw new Error("BFF_SAAS_MODEL_ACCESS must be disabled or restricted");
   if (modelAccess === "restricted" && workflowAccess !== "restricted") throw new Error("Model access requires restricted workflow access");
+  const chatAccess = explicit?.chatAccess ?? env.BFF_SAAS_CHAT_ACCESS ?? "disabled";
+  if (chatAccess !== "disabled" && chatAccess !== "restricted") throw new Error("BFF_SAAS_CHAT_ACCESS must be disabled or restricted");
+  if (chatAccess === "restricted" && modelAccess !== "restricted") throw new Error("Chat access requires restricted model access");
+  const skillAccess = explicit?.skillAccess ?? env.BFF_SAAS_SKILL_ACCESS ?? "disabled";
+  if (skillAccess !== "disabled" && skillAccess !== "restricted") throw new Error("BFF_SAAS_SKILL_ACCESS must be disabled or restricted");
+  if (skillAccess === "restricted" && chatAccess !== "restricted") throw new Error("Skill access requires restricted chat access");
   return {
-    mode, baseURL, issuerBaseURL, jwksURL, clientID, clientSecret, sessionSecret, workflowAccess, modelAccess,
+    mode, baseURL, issuerBaseURL, jwksURL, clientID, clientSecret, sessionSecret, workflowAccess, modelAccess, chatAccess, skillAccess,
     sessionStorePath: explicit?.sessionStorePath ?? env.BFF_SESSION_STORE_PATH ?? join(options.filePath ? dirname(options.filePath) : join(process.cwd(), ".data"), ".sessions", "bff-sessions.sqlite"),
   };
 }

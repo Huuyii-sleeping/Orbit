@@ -7,15 +7,17 @@ import type { OrganizationRole } from "./organization-roles.js";
 /** 组织内操作契约；拥有权限仍需通过资源归属、输入和执行能力检查。 */
 export const ORGANIZATION_PERMISSIONS = [
   "workflow.read", "workflow.edit", "workflow.publish", "workflow.run", "workflow.cancel", "workflow.approve", "organization.members.manage", "model.read", "model.manage", "model.use",
+  "session.read", "session.create", "session.manage", "session.send", "agent.read", "agent.edit", "agent.publish",
+  "skill.read", "skill.edit", "skill.publish", "skill.use",
 ] as const;
 export type OrganizationPermission = typeof ORGANIZATION_PERMISSIONS[number];
 
 const rolePermissions: Record<OrganizationRole, readonly OrganizationPermission[]> = {
-  viewer: ["workflow.read"],
-  editor: ["workflow.read", "workflow.edit", "workflow.run", "model.read", "model.use"],
-  publisher: ["workflow.read", "workflow.publish"],
-  operator: ["workflow.read", "workflow.run", "workflow.cancel", "model.read", "model.use"],
-  approver: ["workflow.read", "workflow.approve"],
+  viewer: ["workflow.read", "session.read", "agent.read", "skill.read"],
+  editor: ["workflow.read", "workflow.edit", "workflow.run", "model.read", "model.use", "session.read", "session.create", "session.manage", "session.send", "agent.read", "agent.edit", "skill.read", "skill.edit", "skill.use"],
+  publisher: ["workflow.read", "workflow.publish", "session.read", "agent.read", "agent.publish", "skill.read", "skill.publish", "skill.use"],
+  operator: ["workflow.read", "workflow.run", "workflow.cancel", "model.read", "model.use", "session.read", "session.create", "session.manage", "session.send", "agent.read", "agent.edit", "skill.read", "skill.edit", "skill.use"],
+  approver: ["workflow.read", "workflow.approve", "session.read", "agent.read", "skill.read"],
   admin: ORGANIZATION_PERMISSIONS,
 };
 

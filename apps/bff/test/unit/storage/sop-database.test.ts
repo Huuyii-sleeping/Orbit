@@ -23,7 +23,7 @@ describe("SopDatabase", () => {
   it("启用 WAL 并创建显式迁移表、SOP 运行表和 AgentVersion，但不创建审批产品表", async () => {
     const database = new SopDatabase({ sopDataRoot: await root() });
     try {
-      expect(database.health()).toMatchObject({ ok: true, journalMode: "wal", migrationVersion: 11 });
+      expect(database.health()).toMatchObject({ ok: true, journalMode: "wal", migrationVersion: 14 });
       const tables = database.database.prepare("select name from sqlite_master where type = 'table' order by name").all() as Array<{ name: string }>;
       expect(tables.map((item) => item.name)).toEqual(expect.arrayContaining([
         "schema_migrations",
@@ -166,7 +166,7 @@ describe("SopDatabase", () => {
     } finally { legacy.close(); }
     const database = new SopDatabase({ sopDataRoot: dataRoot, requireTenantContext: true });
     try {
-      expect(database.health().migrationVersion).toBe(11);
+      expect(database.health().migrationVersion).toBe(14);
       for (const table of ["sop_drafts", "sop_versions", "sop_templates", "agent_versions"]) {
         const row = database.database.prepare(`select issuer, tenant_id from ${table}`).get() as { issuer: string; tenant_id: string };
         expect(row).toEqual({ issuer: "", tenant_id: "" });

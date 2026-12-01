@@ -10,6 +10,7 @@ import type {
   AgentSessionRecord,
 } from "./sessions.js";
 import { normalizeAgentRuntimeContext } from "./sessions.js";
+import { assertLocalSessionAccess } from "./sessions.js";
 
 type PersistedSessionRecord = {
   id: string;
@@ -217,6 +218,7 @@ export class SessionStore {
   }
 
   async save(session: AgentSessionRecord): Promise<void> {
+    assertLocalSessionAccess();
     if (!isLocalPersistenceEnabled()) {
       return;
     }
@@ -234,6 +236,7 @@ export class SessionStore {
   }
 
   async load(sessionId: string): Promise<AgentSessionRecord | null> {
+    assertLocalSessionAccess();
     if (!isLocalPersistenceEnabled()) {
       return null;
     }
@@ -258,6 +261,7 @@ export class SessionStore {
   }
 
   async list(): Promise<AgentSessionRecord[]> {
+    assertLocalSessionAccess();
     if (!isLocalPersistenceEnabled()) {
       return [];
     }
@@ -299,6 +303,7 @@ export class SessionStore {
   }
 
   async delete(sessionId: string): Promise<boolean> {
+    assertLocalSessionAccess();
     if (!isLocalPersistenceEnabled()) {
       return false;
     }
