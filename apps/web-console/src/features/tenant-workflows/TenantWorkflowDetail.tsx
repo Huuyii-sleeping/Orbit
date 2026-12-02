@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { BrowserIdentitySession, BrowserWorkflowRunSummary } from "@orbit/runtime-contracts";
+import type { BrowserIdentitySession, BrowserWorkflowRunPage } from "@orbit/runtime-contracts";
 import type { WorkflowDraft } from "@orbit/workflow-core";
 import type { SopVersionSummary } from "../../api/types";
 import { ApiRequestError } from "../../api/client";
@@ -16,7 +16,8 @@ export function TenantWorkflowDetail({ draft, session, onSaved, onSessionInvalid
 }) {
   const [versions, setVersions] = useState<SopVersionSummary[]>([]);
   const [versionId, setVersionId] = useState("");
-  const [runs, setRuns] = useState<BrowserWorkflowRunSummary[]>([]);
+  const [{ items: runs, nextCursor }, setRunPage] = useState<BrowserWorkflowRunPage>({ items: [] });
+  const [loadingMore, setLoadingMore] = useState(false);
   const [runId, setRunId] = useState("");
   const [lookupId, setLookupId] = useState("");
   const [name, setName] = useState(draft.name);
@@ -29,6 +30,7 @@ export function TenantWorkflowDetail({ draft, session, onSaved, onSessionInvalid
   const live = useRef(false);
   const pending = useRef(false);
   const reads = useRef(0);
+  const pageRequest = useRef<AbortController | null>(null);
   const failure = (reason: unknown) => {
     if (!live.current) return;
     if (reason instanceof ApiRequestError && (reason.status === 401 || reason.code === "ORGANIZATION_CONTEXT_CHANGED")) onSessionInvalid();
@@ -36,19 +38,51 @@ export function TenantWorkflowDetail({ draft, session, onSaved, onSessionInvalid
   };
   const reload = async () => {
     const generation = ++reads.current;
+    pageRequest.current?.abort();
+    pageRequest.current = null;
+    setLoadingMore(false);
     setLoading(true); setError("");
     try {
       const [published, recent] = await Promise.all([fetchSopVersions(draft.id, session), fetchOrganizationRuns(draft.id, session)]);
       if (!live.current || generation !== reads.current) return;
-      setVersions(published); setRuns(recent);
+      setVersions(published); setRunPage(recent);
       setVersionId((id) => published.some((item) => item.id === id) ? id : published[0]?.id ?? "");
     } catch (reason) { if (generation === reads.current) failure(reason); }
     finally { if (live.current && generation === reads.current) setLoading(false); }
   };
   useEffect(() => {
     live.current = true; void reload();
-    return () => { live.current = false; reads.current++; };
+    return () => {
+      live.current = false;
+      reads.current++;
+      pageRequest.current?.abort();
+      pageRequest.current = null;
+    };
   }, [draft.id]);
+  const loadMore = async () => {
+    if (!nextCursor || pageRequest.current) return;
+    const request = new AbortController();
+    pageRequest.current = request;
+    setLoadingMore(true);
+    setError("");
+    try {
+      const page = await fetchOrganizationRuns(draft.id, session, { cursor: nextCursor, signal: request.signal });
+      if (request.signal.aborted) return;
+      setRunPage(({ items }) => {
+        // 翻页期间运行可能结束并移到后页，同一运行只展示一次。
+        const byId = new Map(items.map((run) => [run.id, run]));
+        for (const run of page.items) byId.set(run.id, run);
+        return { items: [...byId.values()], nextCursor: page.nextCursor };
+      });
+    } catch (reason) {
+      if (!request.signal.aborted) failure(reason);
+    } finally {
+      if (pageRequest.current === request) {
+        pageRequest.current = null;
+        setLoadingMore(false);
+      }
+    }
+  };
   const perform = async (operation: () => Promise<void>) => {
     if (pending.current) return;
     pending.current = true; setBusy(true); setError("");
@@ -96,8 +130,9 @@ export function TenantWorkflowDetail({ draft, session, onSaved, onSessionInvalid
         <label>运行输入 JSON<textarea aria-label="运行输入 JSON" rows={2} maxLength={20_000} value={inputs} onChange={(event) => setInputs(event.target.value)} /></label>
         <button className="tenant-primary" disabled={busy || loading || !versionId} onClick={() => void perform(start)}>运行所选版本</button>
       </> : null}
-      <h3>运行记录</h3><p className="tenant-caption">未完成运行优先，最多 10 条。选中后读取 Runtime 的最新状态。</p>
+      <h3>运行记录</h3><p className="tenant-caption">未完成运行优先。选中后读取最新状态。</p>
       <div className="tenant-run-list">{runs.map((run) => <button key={run.id} aria-pressed={run.id === runId} onClick={() => setRunId(run.id)}>{run.id} · {run.status}</button>)}</div>
+      {nextCursor ? <button type="button" disabled={busy || loading || loadingMore} onClick={() => void loadMore()}>{loadingMore ? "正在加载…" : "查看更多运行"}</button> : null}
       {!loading && !runs.length ? <p>暂无运行。</p> : null}
       <form onSubmit={(event) => { event.preventDefault(); setRunId(lookupId.trim()); }}>
         <label>打开运行 ID<input required maxLength={200} value={lookupId} onChange={(event) => setLookupId(event.target.value)} /></label>

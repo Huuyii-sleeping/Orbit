@@ -3,6 +3,7 @@ import { Inject, Injectable, Optional } from "@nestjs/common";
 import { applyWorkflowRuntimeEventToSnapshot, type WorkflowRuntimeEvent } from "@orbit/workflow-core";
 import { assertWorkflowOutputBudget, WORKFLOW_OUTPUT_LIMITS } from "@orbit/workflow-core";
 import { SopDatabase } from "../storage/sop-database.js";
+import type { WorkflowRunActivityPosition } from "./workflow-run-pagination.js";
 import type { WorkflowNodeRunSnapshot, WorkflowRunSnapshot, WorkflowRunsRepository } from "./workflow-runs.types.js";
 
 type RunRow = {
@@ -161,6 +162,22 @@ export class SqliteWorkflowRunsRepository implements WorkflowRunsRepository {
       where issuer = ? and tenant_id = ? and workflow_id = ?
       order by case when status in ('succeeded', 'failed', 'cancelled') then 1 else 0 end,
       created_at desc, rowid desc limit ?`).all(issuer, tenantId, workflowId, limit) as BrowserWorkflowRunSummary[];
+  }
+
+  listActivityAfter(workflowId: string, limit: number, after?: WorkflowRunActivityPosition) {
+    const { issuer, tenantId } = this.storage.tenantScope();
+    this.cleanupExpired();
+    const rows = this.storage.database.prepare(`
+      with activity as (
+        select id, workflow_id as workflowId, mode, status, created_at as createdAt, initiated_by as initiatedBy,
+          case when status in ('succeeded', 'failed', 'cancelled') then 1 else 0 end as terminal
+        from workflow_runs where issuer = @issuer and tenant_id = @tenantId and workflow_id = @workflowId
+      )
+      select * from activity
+      where @terminal is null or terminal > @terminal or (terminal = @terminal and (createdAt, id) < (@createdAt, @id))
+      order by terminal, createdAt desc, id desc limit @limit
+    `).all({ issuer, tenantId, workflowId, limit, terminal: after?.terminal ?? null, createdAt: after?.createdAt ?? null, id: after?.id ?? null });
+    return rows as (BrowserWorkflowRunSummary & { terminal: 0 | 1 })[];
   }
 
   saveEvent(event: WorkflowRuntimeEvent): boolean {

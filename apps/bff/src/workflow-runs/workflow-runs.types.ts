@@ -1,4 +1,5 @@
 import type { BrowserWorkflowRunSummary } from "@orbit/runtime-contracts";
+import type { WorkflowRunActivityPosition } from "./workflow-run-pagination.js";
 import type {
   WorkflowDraft,
   WorkflowRunMode,
@@ -39,6 +40,8 @@ export interface WorkflowRunsRepository {
   listByWorkflow(workflowId: string, limit?: number): WorkflowRunSnapshot[];
   /** 未完成运行优先的有界摘要，不让旧审批被新终态记录挤出。 */
   listActivity(workflowId: string, limit?: number): BrowserWorkflowRunSummary[];
+  /** 从排序位置继续读取摘要，包含内部排序字段供服务端生成下一页游标。 */
+  listActivityAfter(workflowId: string, limit: number, after?: WorkflowRunActivityPosition): (BrowserWorkflowRunSummary & { terminal: 0 | 1 })[];
   saveEvent(event: WorkflowRuntimeEvent): boolean;
   listEvents(runId: string, sinceId?: number): WorkflowRuntimeEvent[];
 }

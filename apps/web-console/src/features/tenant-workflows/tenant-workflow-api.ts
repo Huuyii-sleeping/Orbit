@@ -1,9 +1,11 @@
-import type { BrowserWorkflowRun, BrowserWorkflowRunSummary } from "@orbit/runtime-contracts";
+import type { BrowserWorkflowRun, BrowserWorkflowRunPage } from "@orbit/runtime-contracts";
 import { requestJson, type OrganizationRequestScope } from "../../api/client";
 
-/** 只读取服务端当前组织下的近期索引，不把运行或草稿写入浏览器持久化。 */
-export async function fetchOrganizationRuns(workflowId: string, scope: OrganizationRequestScope, signal?: AbortSignal) {
-  const response = await requestJson<{ data: BrowserWorkflowRunSummary[] }>(`/api/workflow-runs?workflowId=${encodeURIComponent(workflowId)}`, { signal }, scope);
+/** 读取当前组织工作流的一页运行索引。 */
+export async function fetchOrganizationRuns(workflowId: string, scope: OrganizationRequestScope, options: { cursor?: string; signal?: AbortSignal } = {}) {
+  const query = new URLSearchParams({ workflowId, limit: "10" });
+  if (options.cursor) query.set("cursor", options.cursor);
+  const response = await requestJson<{ data: BrowserWorkflowRunPage }>(`/api/workflow-runs?${query}`, { signal: options.signal }, scope);
   return response.data;
 }
 

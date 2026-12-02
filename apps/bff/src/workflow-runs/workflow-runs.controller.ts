@@ -32,8 +32,10 @@ export class WorkflowRunsController {
   }
 
   @Get()
-  list(@Query("workflowId") workflowId: string | undefined, @Res() res: ServerResponse): Promise<void> {
-    return respond(res, 200, async () => this.service.list(workflowId ?? ""));
+  list(@Query() { workflowId, limit, cursor }: Record<string, unknown>, @Res() res: ServerResponse): Promise<void> {
+    return respond(res, 200, async () => limit === undefined && cursor === undefined
+      ? this.service.list(workflowId)
+      : this.service.listPage(workflowId, limit, cursor));
   }
 
   @Get(":id/events")

@@ -53,9 +53,12 @@ BFF_SAAS_WORKFLOW_ACCESS=disabled
 | POST | `/api/sops/:id/publish` | 发布不可变版本 |
 | GET | `/api/sops/:id/versions`、`/api/sops/:id/versions/:versionId` | 读取当前组织的版本 |
 | GET | `/api/workflow-runs?workflowId=:id` | 当前组织的有界运行摘要，未完成优先，不携带输入/输出正文 |
+| GET | `/api/workflow-runs?workflowId=:id&limit=10&cursor=:cursor` | 运行历史分页。首页省略 `cursor`，后续页传上一页的 `nextCursor` |
 | POST | `/api/workflow-runs` | 草稿、单节点或固定版本运行，仍受既有模式校验 |
 | GET | `/api/workflow-runs/:id`、`/api/workflow-runs/:id/events` | 查询 / SSE |
 | POST | `/api/workflow-runs/:id/cancel`、`/api/workflow-runs/:id/resume` | 取消 / 审批恢复 |
+
+带分页参数的运行列表在 `data` 中返回 `items` 和可选的 `nextCursor`。每页可请求 1 到 100 条，默认 10 条。未完成运行优先，同组内按创建时间和运行 ID 倒序。工作台点击「查看更多运行」追加下一页，选中记录后从 Runtime 读取最新状态。刷新时从首页重读，历史继续受现有运行保留期约束。
 
 ID 路径不接受百分号编码或额外路径段，入口匹配区分大小写和尾斜杠。整库维护、模板、导入导出、删除、模型、聊天、技能和全局事件接口继续拒绝。不是把整个 `/api/sops/*` 前缀放开。
 

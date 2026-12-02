@@ -1,6 +1,7 @@
 import { assertOrganizationWorkflowModels } from "../models/workflow-model-references.js";
 import { OrganizationModelConnectionsRepository } from "../models/organization-model-connections.repository.js";
-import type { BrowserWorkflowRun } from "@orbit/runtime-contracts";
+import type { BrowserWorkflowRun, BrowserWorkflowRunPage } from "@orbit/runtime-contracts";
+import { parseWorkflowRunPagination, workflowRunActivityCursor } from "./workflow-run-pagination.js";
 import { createHash } from "node:crypto";
 import { OrganizationOperationsService } from "../identity/organization-operations.service.js";
 import { organizationWorkflowApprovalPolicies } from "../identity/workflow-approval-policy.js";
@@ -151,11 +152,26 @@ export class WorkflowRunsService {
   }
 
   /** 当前组织工作流的近期运行索引，状态详情仍由 Runtime 查询。 */
-  list(workflowId: string) {
+  list(workflowId: unknown) {
+    this.requireReadableWorkflow(workflowId);
+    return this.runs.listActivity(workflowId);
+  }
+
+  /** 分页读取保留期内的运行投影。 */
+  listPage(workflowId: unknown, limit?: unknown, cursor?: unknown): BrowserWorkflowRunPage {
+    this.requireReadableWorkflow(workflowId);
+    const { pageSize, after } = parseWorkflowRunPagination(limit, cursor);
+    const rows = this.runs.listActivityAfter(workflowId, pageSize + 1, after);
+    return {
+      items: rows.slice(0, pageSize).map(({ terminal, ...summary }) => summary),
+      ...(rows.length > pageSize ? { nextCursor: workflowRunActivityCursor(rows[pageSize - 1]!) } : {}),
+    };
+  }
+
+  private requireReadableWorkflow(workflowId: unknown): asserts workflowId is string {
     this.operations.require("workflow.read");
     if (typeof workflowId !== "string" || !workflowId || workflowId.length > 512) throw new WorkflowRunControlError(400, "WORKFLOW_RUN_INVALID", "workflowId 为必填。");
     if (!this.sops.getDraft(workflowId)) throw new WorkflowRunControlError(404, "SOP_NOT_FOUND", "Workflow 不存在。");
-    return this.runs.listActivity(workflowId);
   }
 
   /** 查询 Agent 最新快照并同步本地索引。 */

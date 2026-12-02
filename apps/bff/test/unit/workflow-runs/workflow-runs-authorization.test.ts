@@ -49,7 +49,7 @@ describe("Workflow 控制操作授权", () => {
     expect(() => service.list("workflow-a")).toThrowError(expect.objectContaining({ code: "PERMISSION_DENIED" }));
     await runWithOrganizationAuthorization(identity(["viewer"]), async () => {
       expect(() => service.list("")).toThrowError(expect.objectContaining({ statusCode: 400 }));
-      expect(() => service.list(["workflow-a"] as unknown as string)).toThrowError(expect.objectContaining({ statusCode: 400 }));
+      expect(() => service.list(["workflow-a"])).toThrowError(expect.objectContaining({ statusCode: 400 }));
       runs.saveRun(snapshot, "alice");
       expect(service.list("workflow-a")).toEqual([expect.objectContaining({ id: "run-a", initiatedBy: "alice" })]);
       expect(await service.get("run-a")).toMatchObject({ initiatedBy: "alice" });
@@ -59,6 +59,26 @@ describe("Workflow 控制操作授权", () => {
         expect(() => service.list("workflow-a")).toThrowError(expect.objectContaining({ statusCode: 404 }));
       });
     }
+  });
+
+  it("分页继续查询时以可信组织和工作流为边界，不能通过传入其他组织的游标改变范围", () => {
+    const { service, runs, database, snapshot } = setup();
+    const asAlpha = identity(["viewer"]);
+    const asBeta = identity(["viewer"], "mallory", "org-b");
+    const cursor = runWithOrganizationAuthorization(asAlpha, () => {
+      runs.saveRun({ ...snapshot, id: "alpha-new" }, "alice");
+      runs.saveRun({ ...snapshot, id: "alpha-old", createdAt: snapshot.createdAt - 1 }, "alice");
+      return service.listPage(snapshot.workflowId, "1").nextCursor;
+    });
+    expect(cursor).toBeTruthy();
+    runWithOrganizationAuthorization(asBeta, () => {
+      expect(() => service.listPage(snapshot.workflowId, "1", cursor)).toThrowError(expect.objectContaining({ statusCode: 404 }));
+      new SqliteSopsRepository(database).createDraft(createTestDraft(snapshot.workflowId));
+      runs.saveRun({ ...snapshot, id: "beta-old", createdAt: snapshot.createdAt - 1 }, "mallory");
+      expect(service.listPage(snapshot.workflowId, "1", cursor)).toEqual({
+        items: [expect.objectContaining({ id: "beta-old", initiatedBy: "mallory" })],
+      });
+    });
   });
 
   it("运行索引大小有界、不返回正文，老审批不会被新的终态记录挤出", () => {
@@ -71,6 +91,31 @@ describe("Workflow 控制操作授权", () => {
       expect(records[0]).toMatchObject({ id: "run-a", status: "waiting" });
       expect(records[0]).not.toHaveProperty("inputs");
       expect(records[0]).not.toHaveProperty("nodeRuns");
+    });
+  });
+
+  it("运行历史可以跨过同一时间戳翻页，状态变化和游标记录删除后仍可继续查询", () => {
+    const { service, runs, database, snapshot } = setup();
+    runWithOrganizationAuthorization(identity(["viewer"]), () => {
+      const createdAt = snapshot.createdAt;
+      runs.saveRun({ ...snapshot, id: "pending", createdAt: createdAt - 1 }, "alice");
+      for (let index = 0; index < 12; index++) {
+        runs.saveRun({ ...snapshot, id: `done-${String(index).padStart(2, "0")}`, status: "succeeded", createdAt }, "alice");
+      }
+      const page = service.listPage("workflow-a", "10");
+      expect(page.items.map(({ id }) => id)).toEqual([
+        "pending", "done-11", "done-10", "done-09", "done-08", "done-07", "done-06", "done-05", "done-04", "done-03",
+      ]);
+      expect(page.nextCursor).toBeTruthy();
+      runs.saveRun({ ...snapshot, id: "pending", status: "succeeded", finishedAt: createdAt });
+      runs.saveRun({ ...snapshot, id: "new", createdAt: createdAt + 1 });
+      database.database.prepare("delete from workflow_runs where id = ?").run("done-03");
+      expect(service.listPage("workflow-a", "10", page.nextCursor)).toEqual({
+        items: ["done-02", "done-01", "done-00", "pending"].map((id) => expect.objectContaining({ id })),
+      });
+      for (const [limit, cursor] of [["0", undefined], ["101", undefined], [["10"], undefined], [undefined, ""], [undefined, "invalid"]]) {
+        expect(() => service.listPage("workflow-a", limit, cursor)).toThrowError(expect.objectContaining({ statusCode: 400 }));
+      }
     });
   });
 

@@ -1,6 +1,7 @@
 import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import Database from "better-sqlite3";
 import { describe, it, afterEach, expect } from "vitest";
 import { createBffHttpServer } from "../../src/server.ts";
 import { createKeycloakFixture } from "../helpers/keycloak-fixture.ts";
@@ -26,7 +27,7 @@ afterEach(async (context) => {
 const closeServer = (server) => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); });
 
 describe.skipIf(!process.env.ORBIT_KEYCLOAK_FIXTURE_PATH || !process.env.ORBIT_BROWSER_SMOKE)("真实浏览器 SaaS 最小工作流", () => {
-  it("登录、修订、发布、审批/拒绝/取消、跨组织与跨页签清理形成闭环", async () => {
+  it("登录、发布、审批、运行历史分页、跨组织与跨页签清理形成闭环", async () => {
     // 支持 CI 安装的 playwright，也支持宿主提供的浏览器自动化运行时；不下载依赖到生产包。
     const { chromium } = await import(process.env.ORBIT_PLAYWRIGHT_MODULE || "playwright");
     const browser = await chromium.launch({ headless: true, ...(process.env.ORBIT_BROWSER_EXECUTABLE ? { executablePath: process.env.ORBIT_BROWSER_EXECUTABLE } : {}) });
@@ -133,20 +134,57 @@ describe.skipIf(!process.env.ORBIT_KEYCLOAK_FIXTURE_PATH || !process.env.ORBIT_B
     await start();
     await alice.page.getByRole("button", { name: "取消运行", exact: true }).click();
     await alice.page.getByText("已取消", { exact: true }).waitFor();
+
+    // 用隔离库中的历史投影填满首页，最早的真实运行仍通过 Runtime 打开。
+    const storage = new Database(join(root, "sops", "workflows.sqlite"), { fileMustExist: true });
+    try {
+      const insert = storage.prepare(`insert into workflow_runs
+        (issuer, tenant_id, id, workflow_id, mode, status, input_json, created_at, finished_at)
+        select issuer, tenant_id, ?, workflow_id, mode, 'succeeded', '{}', ?, ?
+        from workflow_runs where issuer = ? and tenant_id = ? and id = ?`);
+      const now = Date.now();
+      storage.transaction(() => {
+        for (let index = 0; index < 10; index++) {
+          expect(insert.run(`pagination-fixture-${index}`, now + index, now + index, keycloak.issuer, keycloak.orgs.alpha, run.id).changes).toBe(1);
+        }
+      })();
+    } finally { storage.close(); }
+    const moreRuns = alice.page.getByRole("button", { name: "查看更多运行", exact: true });
+    const olderRun = alice.page.getByRole("button", { name: new RegExp(run.id) });
+    await alice.page.getByRole("button", { name: "刷新版本与运行" }).click();
+    await moreRuns.waitFor();
+    expect(await alice.page.locator(".tenant-run-list button").count()).toBe(10);
+    expect(await olderRun.count()).toBe(0);
+    const nextPage = alice.page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/workflow-runs" && url.searchParams.has("cursor");
+    });
+    await moreRuns.click();
+    const nextPageResponse = await nextPage;
+    expect(nextPageResponse.status()).toBe(200);
+    await olderRun.click();
+    await alice.page.getByRole("region", { name: "运行详情" }).getByText("已完成", { exact: true }).waitFor();
+    await moreRuns.waitFor({ state: "hidden" });
+    expect(await alice.page.locator(".tenant-run-list button").count()).toBe(13);
+
     const mallory = await newUser("mallory");
     await mallory.page.getByText("当前组织暂无工作流。", { exact: true }).waitFor();
     const denied = await mallory.context.request.get(`${baseURL}/api/workflow-runs/${run.id}`); expect(denied.status()).toBe(404);
+    expect((await mallory.context.request.get(nextPageResponse.url())).status()).toBe(404);
     const otherTab = await alice.context.newPage(); await otherTab.goto(`${baseURL}/studio`);
     await otherTab.getByRole("heading", { name: title, exact: true }).waitFor();
     await alice.page.getByLabel("当前组织").selectOption(keycloak.orgs.beta);
     for (const page of [alice.page, otherTab]) {
       await page.getByText("当前组织暂无工作流。", { exact: true }).waitFor();
       expect(await page.getByRole("heading", { name: title, exact: true }).count()).toBe(0);
+      expect(await page.locator(".tenant-run-list button").count()).toBe(0);
       expect(await page.getByRole("heading", { name: "新建审批工作流" }).count()).toBe(0);
       expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => /sop|workflow|tenant|session/i.test(key)))).toEqual([]);
     }
     await alice.page.getByLabel("当前组织").selectOption(keycloak.orgs.alpha);
     await alice.page.getByRole("heading", { name: title, exact: true }).waitFor();
+    await moreRuns.waitFor();
+    expect(await olderRun.count()).toBe(0);
     await alice.page.setViewportSize({ width: 390, height: 844 });
     await expect.poll(() => alice.page.locator(".tenant-studio").evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     await alice.page.setViewportSize({ width: 1360, height: 1000 });

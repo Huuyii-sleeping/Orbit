@@ -21,6 +21,12 @@ export type BrowserWorkflowRun = WorkflowRunSnapshot & { initiatedBy: string | n
 /** 列表只暴露小型索引，不携带输入、输出或完整节点快照。 */
 export type BrowserWorkflowRunSummary = Pick<BrowserWorkflowRun, "id" | "workflowId" | "mode" | "status" | "createdAt" | "initiatedBy">;
 
+/** 当前组织内单个工作流的一页运行摘要。 */
+export interface BrowserWorkflowRunPage {
+  items: BrowserWorkflowRunSummary[];
+  nextCursor?: string;
+}
+
 /** 当前受限 SaaS 支持的固定审批策略；不能作为授权凭证。 */
 export const ORGANIZATION_WORKFLOW_APPROVAL_POLICY = "organization.workflow.approve";
 
