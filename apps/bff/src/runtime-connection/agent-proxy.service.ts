@@ -46,12 +46,14 @@ export class AgentProxyService {
     pathname: string;
     search?: string;
     body?: unknown;
+    signal?: AbortSignal;
   }): Promise<ProxyResult> {
     const controller = new AbortController();
+    const signal = input.signal ? AbortSignal.any([input.signal, controller.signal]) : controller.signal;
     const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
     try {
       const response = await this.fetchImpl(upstreamUrl(this.agentBaseUrl, input.pathname, input.search ?? ""), {
-        signal: controller.signal,
+        signal,
         method: input.method,
         redirect: "error",
         headers: {
@@ -70,8 +72,8 @@ export class AgentProxyService {
     } catch (error) {
       return {
         ok: false,
-        status: controller.signal.aborted ? 504 : 502,
-        body: controller.signal.aborted
+        status: signal.aborted ? 504 : 502,
+        body: signal.aborted
           ? errorPayload("AGENT_UPSTREAM_TIMEOUT", "Agent request exceeded the time limit")
           : errorPayload("AGENT_UPSTREAM_UNAVAILABLE", error instanceof Error ? error.message : String(error)),
       };
@@ -156,8 +158,8 @@ export class AgentProxyService {
   }
 
   /** 查询 Agent runtime 工作流快照。 */
-  async workflowRun(runId: string): Promise<ProxyResult> {
-    return this.proxyJson({ method: "GET", pathname: `/workflow-runs/${encodeURIComponent(runId)}` });
+  async workflowRun(runId: string, signal?: AbortSignal): Promise<ProxyResult> {
+    return this.proxyJson({ method: "GET", pathname: `/workflow-runs/${encodeURIComponent(runId)}`, signal });
   }
 
   /** 向 Agent runtime 传播取消请求。 */

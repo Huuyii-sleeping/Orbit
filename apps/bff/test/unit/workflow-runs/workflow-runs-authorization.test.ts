@@ -11,6 +11,7 @@ import { runWithOrganizationAuthorization } from "../../../src/identity/organiza
 import { verifiedIdentityFromClaims } from "../../../src/identity/organization-claims.js";
 import { createTestDraft } from "../sops/test-fixtures.js";
 import { builtinNodeRegistry } from "@orbit/workflow-core";
+import type { ProxyResult } from "../../../src/runtime-connection/agent-proxy.service.js";
 
 const databases: SopDatabase[] = [];
 afterEach(() => databases.splice(0).forEach((db) => db.onModuleDestroy()));
@@ -33,7 +34,8 @@ function setup() {
   };
   const response = () => ({ ok: true as const, status: 200, body: { ok: true, run: snapshot } });
   const agent = {
-    startWorkflowRun: vi.fn(async () => response()), workflowRun: vi.fn(async () => response()),
+    startWorkflowRun: vi.fn(async () => response()),
+    workflowRun: vi.fn(async (id: string, _signal?: AbortSignal): Promise<ProxyResult> => ({ ...response(), body: { ok: true, run: { ...snapshot, id } } })),
     cancelWorkflowRun: vi.fn(async () => response()),
     resumeWorkflowRun: vi.fn(async () => { snapshot = { ...snapshot, status: "succeeded", waiting: undefined }; return response(); }),
     workflowEventStream: vi.fn(async () => new Response()),
@@ -61,21 +63,21 @@ describe("Workflow 控制操作授权", () => {
     }
   });
 
-  it("分页继续查询时以可信组织和工作流为边界，不能通过传入其他组织的游标改变范围", () => {
+  it("分页继续查询时以可信组织和工作流为边界，不能通过传入其他组织的游标改变范围", async () => {
     const { service, runs, database, snapshot } = setup();
     const asAlpha = identity(["viewer"]);
     const asBeta = identity(["viewer"], "mallory", "org-b");
-    const cursor = runWithOrganizationAuthorization(asAlpha, () => {
+    const cursor = await runWithOrganizationAuthorization(asAlpha, async () => {
       runs.saveRun({ ...snapshot, id: "alpha-new" }, "alice");
       runs.saveRun({ ...snapshot, id: "alpha-old", createdAt: snapshot.createdAt - 1 }, "alice");
-      return service.listPage(snapshot.workflowId, "1").nextCursor;
+      return (await service.listPage(snapshot.workflowId, "1")).nextCursor;
     });
     expect(cursor).toBeTruthy();
-    runWithOrganizationAuthorization(asBeta, () => {
-      expect(() => service.listPage(snapshot.workflowId, "1", cursor)).toThrowError(expect.objectContaining({ statusCode: 404 }));
+    await runWithOrganizationAuthorization(asBeta, async () => {
+      await expect(service.listPage(snapshot.workflowId, "1", cursor)).rejects.toMatchObject({ statusCode: 404 });
       new SqliteSopsRepository(database).createDraft(createTestDraft(snapshot.workflowId));
       runs.saveRun({ ...snapshot, id: "beta-old", createdAt: snapshot.createdAt - 1 }, "mallory");
-      expect(service.listPage(snapshot.workflowId, "1", cursor)).toEqual({
+      expect(await service.listPage(snapshot.workflowId, "1", cursor)).toEqual({
         items: [expect.objectContaining({ id: "beta-old", initiatedBy: "mallory" })],
       });
     });
@@ -94,15 +96,57 @@ describe("Workflow 控制操作授权", () => {
     });
   });
 
-  it("运行历史可以跨过同一时间戳翻页，状态变化和游标记录删除后仍可继续查询", () => {
+  it("刷新历史修复漏收的终态，保持可信发起人，并让同一组织的并发刷新共用查询", async () => {
+    const { service, runs, agent, snapshot } = setup();
+    await runWithOrganizationAuthorization(identity(["viewer"]), async () => {
+      const queued = { ...snapshot, status: "running" as const, waiting: undefined };
+      runs.saveRun(queued, "operator");
+      runs.saveRun({ ...queued, id: "other-workflow-run", workflowId: "other-workflow" });
+      runs.saveRun({ ...queued, id: "already-finished", status: "cancelled", finishedAt: Date.now() });
+      agent.workflowRun.mockResolvedValueOnce({
+        ok: true, status: 200, body: { ok: true, run: { ...queued, status: "succeeded", finishedAt: Date.now(), output: { text: "private" } } },
+      });
+      const pages = await Promise.all([service.listPage(queued.workflowId, "10"), service.listPage(queued.workflowId, "10")]);
+      expect(agent.workflowRun).toHaveBeenCalledTimes(1);
+      expect(agent.workflowRun).toHaveBeenCalledWith(queued.id, expect.any(AbortSignal));
+      for (const page of pages) {
+        const repaired = page.items.find((item) => item.id === queued.id);
+        expect(repaired).toMatchObject({ status: "succeeded", initiatedBy: "operator" });
+        expect(repaired).not.toHaveProperty("output");
+      }
+      expect(runs.getRun(queued.id)).toMatchObject({ status: "succeeded", output: { text: "private" } });
+      await service.listPage(queued.workflowId, "10");
+      expect(agent.workflowRun).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("Agent 不可用、运行缺失或快照归属不符时保留列表并明确提示", async () => {
+    const { service, runs, agent, snapshot } = setup();
+    await runWithOrganizationAuthorization(identity(["viewer"]), async () => {
+      runs.saveRun(snapshot, "alice");
+      const list = () => service.listPage(snapshot.workflowId, "10");
+      for (const result of [
+        { ok: false as const, status: 504, body: { error: { code: "AGENT_UPSTREAM_TIMEOUT" } } },
+        { ok: true as const, status: 404, body: { ok: false, error: { code: "WORKFLOW_RUN_NOT_FOUND" } } },
+        { ok: true as const, status: 200, body: { ok: true, run: { ...snapshot, workflowId: "other", status: "succeeded" } } },
+      ]) {
+        agent.workflowRun.mockResolvedValueOnce(result);
+        const page = await list();
+        expect(page).toEqual({ items: [expect.objectContaining({ id: snapshot.id, status: "waiting" })], statusRefreshIncomplete: true });
+        expect(runs.getRun(snapshot.id)?.status).toBe("waiting");
+      }
+    });
+  });
+
+  it("运行历史可以跨过同一时间戳翻页，状态变化和游标记录删除后仍可继续查询", async () => {
     const { service, runs, database, snapshot } = setup();
-    runWithOrganizationAuthorization(identity(["viewer"]), () => {
+    await runWithOrganizationAuthorization(identity(["viewer"]), async () => {
       const createdAt = snapshot.createdAt;
       runs.saveRun({ ...snapshot, id: "pending", createdAt: createdAt - 1 }, "alice");
       for (let index = 0; index < 12; index++) {
         runs.saveRun({ ...snapshot, id: `done-${String(index).padStart(2, "0")}`, status: "succeeded", createdAt }, "alice");
       }
-      const page = service.listPage("workflow-a", "10");
+      const page = await service.listPage("workflow-a", "10");
       expect(page.items.map(({ id }) => id)).toEqual([
         "pending", "done-11", "done-10", "done-09", "done-08", "done-07", "done-06", "done-05", "done-04", "done-03",
       ]);
@@ -110,11 +154,11 @@ describe("Workflow 控制操作授权", () => {
       runs.saveRun({ ...snapshot, id: "pending", status: "succeeded", finishedAt: createdAt });
       runs.saveRun({ ...snapshot, id: "new", createdAt: createdAt + 1 });
       database.database.prepare("delete from workflow_runs where id = ?").run("done-03");
-      expect(service.listPage("workflow-a", "10", page.nextCursor)).toEqual({
+      expect(await service.listPage("workflow-a", "10", page.nextCursor)).toEqual({
         items: ["done-02", "done-01", "done-00", "pending"].map((id) => expect.objectContaining({ id })),
       });
       for (const [limit, cursor] of [["0", undefined], ["101", undefined], [["10"], undefined], [undefined, ""], [undefined, "invalid"]]) {
-        expect(() => service.listPage("workflow-a", limit, cursor)).toThrowError(expect.objectContaining({ statusCode: 400 }));
+        await expect(service.listPage("workflow-a", limit, cursor)).rejects.toMatchObject({ statusCode: 400 });
       }
     });
   });

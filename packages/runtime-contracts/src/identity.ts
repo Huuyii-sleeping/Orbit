@@ -25,6 +25,8 @@ export type BrowserWorkflowRunSummary = Pick<BrowserWorkflowRun, "id" | "workflo
 export interface BrowserWorkflowRunPage {
   items: BrowserWorkflowRunSummary[];
   nextCursor?: string;
+  /** 部分运行未能向 Runtime 核实，列表仍提供现有记录。 */
+  statusRefreshIncomplete?: boolean;
 }
 
 /** 当前受限 SaaS 支持的固定审批策略；不能作为授权凭证。 */

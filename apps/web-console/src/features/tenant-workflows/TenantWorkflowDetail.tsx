@@ -16,7 +16,7 @@ export function TenantWorkflowDetail({ draft, session, onSaved, onSessionInvalid
 }) {
   const [versions, setVersions] = useState<SopVersionSummary[]>([]);
   const [versionId, setVersionId] = useState("");
-  const [{ items: runs, nextCursor }, setRunPage] = useState<BrowserWorkflowRunPage>({ items: [] });
+  const [{ items: runs, nextCursor, statusRefreshIncomplete }, setRunPage] = useState<BrowserWorkflowRunPage>({ items: [] });
   const [loadingMore, setLoadingMore] = useState(false);
   const [runId, setRunId] = useState("");
   const [lookupId, setLookupId] = useState("");
@@ -68,11 +68,15 @@ export function TenantWorkflowDetail({ draft, session, onSaved, onSessionInvalid
     try {
       const page = await fetchOrganizationRuns(draft.id, session, { cursor: nextCursor, signal: request.signal });
       if (request.signal.aborted) return;
-      setRunPage(({ items }) => {
+      setRunPage(({ items, statusRefreshIncomplete }) => {
         // 翻页期间运行可能结束并移到后页，同一运行只展示一次。
         const byId = new Map(items.map((run) => [run.id, run]));
         for (const run of page.items) byId.set(run.id, run);
-        return { items: [...byId.values()], nextCursor: page.nextCursor };
+        return {
+          items: [...byId.values()],
+          nextCursor: page.nextCursor,
+          statusRefreshIncomplete: statusRefreshIncomplete || page.statusRefreshIncomplete,
+        };
       });
     } catch (reason) {
       if (!request.signal.aborted) failure(reason);
@@ -131,6 +135,7 @@ export function TenantWorkflowDetail({ draft, session, onSaved, onSessionInvalid
         <button className="tenant-primary" disabled={busy || loading || !versionId} onClick={() => void perform(start)}>运行所选版本</button>
       </> : null}
       <h3>运行记录</h3><p className="tenant-caption">未完成运行优先。选中后读取最新状态。</p>
+      {statusRefreshIncomplete ? <p role="status">部分运行状态暂未核实，请稍后刷新。</p> : null}
       <div className="tenant-run-list">{runs.map((run) => <button key={run.id} aria-pressed={run.id === runId} onClick={() => setRunId(run.id)}>{run.id} · {run.status}</button>)}</div>
       {nextCursor ? <button type="button" disabled={busy || loading || loadingMore} onClick={() => void loadMore()}>{loadingMore ? "正在加载…" : "查看更多运行"}</button> : null}
       {!loading && !runs.length ? <p>暂无运行。</p> : null}

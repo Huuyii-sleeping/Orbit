@@ -102,6 +102,27 @@ describe.skipIf(!process.env.ORBIT_KEYCLOAK_FIXTURE_PATH)("真实 Keycloak Organ
 
     await keycloak.setRoles("alice", ["editor", "approver", "operator"]);
     const operator = await keycloak.login(baseURL, "alice");
+    // 只启动并刷新历史，不访问运行详情、不订阅事件，BFF 必须通过 Runtime 补齐终态。
+    const unattended = createTestDraft("keycloak-unattended-workflow");
+    expect((await request(operator, "/api/sops", { draft: unattended })).status).toBe(201);
+    const unattendedRelease = await request(bob, `/api/sops/${unattended.id}/publish`, { expectedRevision: 0 });
+    expect(unattendedRelease.status).toBe(201);
+    const unattendedVersion = (await unattendedRelease.json() as { data: { id: string } }).data.id;
+    const unattendedStart = await request(operator, "/api/workflow-runs", { workflowId: unattended.id, versionId: unattendedVersion, mode: "production" });
+    expect(unattendedStart.status).toBe(201);
+    const unattendedRun = (await unattendedStart.json() as { data: { id: string; status: string } }).data;
+    expect(unattendedRun.status).toBe("running");
+    const listPath = `/api/workflow-runs?workflowId=${unattended.id}`;
+    await expect.poll(async () => {
+      const response = await request(operator, `${listPath}&limit=10`);
+      expect(response.status).toBe(200);
+      const { data } = await response.json() as { data: { items: Array<{ id: string; status: string }> } };
+      return data.items.find((item) => item.id === unattendedRun.id)?.status;
+    }).toBe("succeeded");
+    expect(await (await request(operator, listPath)).json()).toMatchObject({
+      data: [expect.objectContaining({ id: unattendedRun.id, status: "succeeded" })],
+    });
+
     const command = { workflowId: workflow.id, versionId: version.id, mode: "production" };
     const overloaded = await Promise.all(Array.from({ length: 8 }, () => request(operator, "/api/workflow-runs", command)));
     const accepted = overloaded.filter((response) => response.status === 201);
@@ -151,6 +172,12 @@ describe.skipIf(!process.env.ORBIT_KEYCLOAK_FIXTURE_PATH)("真实 Keycloak Organ
     oldAgent.child.kill("SIGKILL"); await exited;
     const unavailable = await request(operator, `/api/workflow-runs/${ids[0]}`);
     expect(unavailable.status).toBe(502);
+    const offlineHistory = await request(operator, `/api/workflow-runs?workflowId=${workflow.id}&limit=10`);
+    expect(offlineHistory.status).toBe(200);
+    expect(await offlineHistory.json()).toMatchObject({ data: {
+      items: expect.arrayContaining([expect.objectContaining({ id: ids[0], status: "waiting" })]),
+      statusRefreshIncomplete: true,
+    } });
     agent = await startAgentProcess(root, token, Number(new URL(oldAgent.baseURL).port));
     const afterCrash = await request(operator, "/api/workflow-runs", command);
     expect(afterCrash.status).toBe(429);

@@ -13,6 +13,7 @@ import {
   assertWorkflowOutputBudget,
   WORKFLOW_OUTPUT_LIMITS,
   isWorkflowOutputLimitError,
+  isTerminalWorkflowRunStatus,
   assertWorkflowInputBudget,
   assertWorkflowJsonBudget,
   WORKFLOW_PAYLOAD_LIMITS,
@@ -76,6 +77,8 @@ function runFrom(result: ProxyResult, expected: { id?: string; workflowId?: stri
 /** workflow-runs 控制面：解析权威版本、代理 Agent、建立运行索引并转发 SSE。 */
 @Injectable()
 export class WorkflowRunsService {
+  private readonly statusRefreshes = new Map<string, Promise<boolean>>();
+
   constructor(
     @Inject(AgentProxyService) private readonly agent: Pick<AgentProxyService, "startWorkflowRun" | "workflowRun" | "cancelWorkflowRun" | "resumeWorkflowRun" | "workflowEventStream">,
     @Inject(SOPS_REPOSITORY) private readonly sops: Pick<SopsRepository, "getDraft" | "getVersion">,
@@ -157,15 +160,47 @@ export class WorkflowRunsService {
     return this.runs.listActivity(workflowId);
   }
 
-  /** 分页读取保留期内的运行投影。 */
-  listPage(workflowId: unknown, limit?: unknown, cursor?: unknown): BrowserWorkflowRunPage {
+  /** 分页读取保留期内的运行投影，并修复当前页漏收的终态。 */
+  async listPage(workflowId: unknown, limit?: unknown, cursor?: unknown): Promise<BrowserWorkflowRunPage> {
     this.requireReadableWorkflow(workflowId);
     const { pageSize, after } = parseWorkflowRunPagination(limit, cursor);
-    const rows = this.runs.listActivityAfter(workflowId, pageSize + 1, after);
+    let rows = this.runs.listActivityAfter(workflowId, pageSize + 1, after);
+    let statusRefreshIncomplete = false;
+    if (this.storage.isTenantScoped) {
+      const pending = rows.slice(0, pageSize).filter((row) => row.terminal === 0);
+      const checks = pending.slice(0, 10);
+      const results = await Promise.all(checks.map(({ id }) => this.refreshTerminalStatus(workflowId, id)));
+      // 终态写回会改变列表排序，游标从修复后的记录生成。
+      if (checks.length) rows = this.runs.listActivityAfter(workflowId, pageSize + 1, after);
+      const confirmed = new Set(checks.filter((_, index) => results[index]).map(({ id }) => id));
+      statusRefreshIncomplete = rows.slice(0, pageSize).some(({ id, terminal }) => terminal === 0 && !confirmed.has(id));
+    }
     return {
       items: rows.slice(0, pageSize).map(({ terminal, ...summary }) => summary),
       ...(rows.length > pageSize ? { nextCursor: workflowRunActivityCursor(rows[pageSize - 1]!) } : {}),
+      ...(statusRefreshIncomplete ? { statusRefreshIncomplete: true } : {}),
     };
+  }
+
+  private async refreshTerminalStatus(workflowId: string, id: string) {
+    const { issuer, tenantId } = this.storage.tenantScope();
+    const key = JSON.stringify([issuer, tenantId, workflowId, id]);
+    const existing = this.statusRefreshes.get(key);
+    if (existing) return existing;
+    const check = this.agent.workflowRun(id, AbortSignal.timeout(2_000)).then((response) => {
+      let run: WorkflowRunSnapshot;
+      try { run = runFrom(response, { id, workflowId }); }
+      catch (error) {
+        if (error instanceof WorkflowRunControlError) return false;
+        throw error;
+      }
+      // 活动运行的中间状态由事件和运行详情更新。终态可安全补写。
+      if (isTerminalWorkflowRunStatus(run.status)) this.runs.saveRun(run);
+      return true;
+    });
+    this.statusRefreshes.set(key, check);
+    try { return await check; }
+    finally { this.statusRefreshes.delete(key); }
   }
 
   private requireReadableWorkflow(workflowId: unknown): asserts workflowId is string {
