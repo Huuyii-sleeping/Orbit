@@ -69,6 +69,9 @@ export class SqliteWorkflowRunsRepository implements WorkflowRunsRepository {
         values (@issuer, @tenantId, @id, @workflowId, @versionId, @contentHash, @mode, @status, @inputs, @output, @error, @nodeInstances, @childRuns, @waiting, @createdAt, @startedAt, @finishedAt, @initiatedBy)
         on conflict(issuer, tenant_id, id) do update set
           status = excluded.status,
+          version_id = case when workflow_runs.status = 'queued' then excluded.version_id else workflow_runs.version_id end,
+          content_hash = case when workflow_runs.status = 'queued' then excluded.content_hash else workflow_runs.content_hash end,
+          input_json = case when workflow_runs.status = 'queued' then excluded.input_json else workflow_runs.input_json end,
           output_json = excluded.output_json,
           error_json = excluded.error_json,
           node_instances_json = excluded.node_instances_json,
@@ -105,6 +108,21 @@ export class SqliteWorkflowRunsRepository implements WorkflowRunsRepository {
     const row = this.storage.database.prepare("select initiated_by from workflow_runs where issuer = ? and tenant_id = ? and id = ?")
       .get(issuer, tenantId, runId) as { initiated_by: string | null } | undefined;
     return row?.initiated_by ?? null;
+  }
+
+  discardQueued(runId: string): void {
+    const { issuer, tenantId } = this.storage.tenantScope();
+    this.storage.database.prepare("delete from workflow_runs where issuer = ? and tenant_id = ? and id = ? and status = 'queued'")
+      .run(issuer, tenantId, runId);
+  }
+
+  confirmQueued(run: WorkflowRunSnapshot): void {
+    const { issuer, tenantId } = this.storage.tenantScope();
+    this.storage.database.transaction(() => {
+      const queued = this.storage.database.prepare("select 1 from workflow_runs where issuer = ? and tenant_id = ? and id = ? and status = 'queued'")
+        .get(issuer, tenantId, run.id);
+      if (queued) this.saveRun(run);
+    })();
   }
 
   getRun(runId: string): WorkflowRunSnapshot | null {

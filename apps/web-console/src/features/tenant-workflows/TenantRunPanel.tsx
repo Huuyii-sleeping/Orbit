@@ -7,7 +7,7 @@ import { SopRunInterruptCard, type SopRunInterruptDecision } from "../sop/runs/c
 import { ApiRequestError } from "../../api/client";
 import { getErrorMessage } from "../../lib/errors/error-factory";
 
-const labels = { queued: "排队中", running: "运行中", waiting: "等待审批", succeeded: "已完成", failed: "失败", cancelled: "已取消" };
+const labels = { queued: "启动待确认", running: "运行中", waiting: "等待审批", succeeded: "已完成", failed: "失败", cancelled: "已取消" };
 
 /** 一次只订阅当前运行；卸载或切换组织立即关闭 EventSource，不取消运行。 */
 export function TenantRunPanel({ runId, session, onSessionInvalid }: { runId: string; session: BrowserIdentitySession; onSessionInvalid: () => void }) {
@@ -39,7 +39,7 @@ export function TenantRunPanel({ runId, session, onSessionInvalid }: { runId: st
     };
     const open = async () => {
       const value = await reload(controller.signal);
-      if (controller.signal.aborted || !value || isTerminalWorkflowRunStatus(value.status)) return;
+      if (controller.signal.aborted || !value || value.status === "queued" || isTerminalWorkflowRunStatus(value.status)) return;
       stream = createWorkflowRunEventStream({ runId, scope: session,
         onEvent: (event) => { if (event.type === "run.waiting" || event.type === "run.status") scheduleReload(); },
         onError: () => { stream?.close(); if (!controller.signal.aborted) { void reload(controller.signal).then(() => { if (!controller.signal.aborted) setError("实时连接已断开，请刷新运行以重新连接。"); }); } },
@@ -67,11 +67,11 @@ export function TenantRunPanel({ runId, session, onSessionInvalid }: { runId: st
     {run ? <>
       <p className="tenant-caption">工作流 ID：{run.workflowId}</p>
       <p className="tenant-status">{labels[run.status]}</p>
-      {session.permissions.includes("workflow.cancel") && !isTerminalWorkflowRunStatus(run.status) ? <button disabled={busy} onClick={() => void perform(() => cancelWorkflowRun(runId, session))}>取消运行</button> : null}
+      {session.permissions.includes("workflow.cancel") && run.status !== "queued" && !isTerminalWorkflowRunStatus(run.status) ? <button disabled={busy} onClick={() => void perform(() => cancelWorkflowRun(runId, session))}>取消运行</button> : null}
       {run.status === "waiting" && !canApprove ? <p>等待另一位具备审批权限的成员处理。发起人不能审批自己的运行。</p> : null}
       {canApprove ? <SopRunInterruptCard run={run} decisionPending={busy} onResume={(decision: SopRunInterruptDecision) => void perform(() => resumeWorkflowRun(runId, decision, session))} /> : null}
       {run.error ? <p role="alert">{run.error.message}</p> : null}
       {run.output ? <pre aria-label="运行输出">{JSON.stringify(run.output, null, 2)}</pre> : null}
-    </> : <p role="status">正在读取运行…</p>}
+    </> : !error ? <p role="status">正在读取运行…</p> : null}
   </section>;
 }

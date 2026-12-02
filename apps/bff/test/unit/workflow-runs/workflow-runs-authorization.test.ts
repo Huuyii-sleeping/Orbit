@@ -34,7 +34,10 @@ function setup() {
   };
   const response = () => ({ ok: true as const, status: 200, body: { ok: true, run: snapshot } });
   const agent = {
-    startWorkflowRun: vi.fn(async () => response()),
+    startWorkflowRun: vi.fn(async (command: Record<string, unknown>): Promise<ProxyResult> => {
+      snapshot = { ...snapshot, id: String(command.run_id ?? snapshot.id) };
+      return response();
+    }),
     workflowRun: vi.fn(async (id: string, _signal?: AbortSignal): Promise<ProxyResult> => ({ ...response(), body: { ok: true, run: { ...snapshot, id } } })),
     cancelWorkflowRun: vi.fn(async () => response()),
     resumeWorkflowRun: vi.fn(async () => { snapshot = { ...snapshot, status: "succeeded", waiting: undefined }; return response(); }),
@@ -131,10 +134,26 @@ describe("Workflow 控制操作授权", () => {
         { ok: true as const, status: 200, body: { ok: true, run: { ...snapshot, workflowId: "other", status: "succeeded" } } },
       ]) {
         agent.workflowRun.mockResolvedValueOnce(result);
+        if (!result.ok) agent.workflowRun.mockResolvedValueOnce(result);
         const page = await list();
         expect(page).toEqual({ items: [expect.objectContaining({ id: snapshot.id, status: "waiting" })], statusRefreshIncomplete: true });
         expect(runs.getRun(snapshot.id)?.status).toBe("waiting");
       }
+    });
+  });
+
+  it("状态核对遇到传输失败只退避一次，Agent 恢复后写回原运行", async () => {
+    const { service, runs, agent, snapshot } = setup();
+    await runWithOrganizationAuthorization(identity(["viewer"]), async () => {
+      runs.saveRun(snapshot, "alice");
+      agent.workflowRun
+        .mockResolvedValueOnce({ ok: false, status: 502, body: { error: { code: "AGENT_UPSTREAM_UNAVAILABLE" } } })
+        .mockResolvedValueOnce({ ok: true, status: 200, body: { ok: true, run: { ...snapshot, status: "succeeded" } } });
+      expect(await service.listPage(snapshot.workflowId)).toEqual({
+        items: [expect.objectContaining({ id: snapshot.id, status: "succeeded" })],
+      });
+      expect(agent.workflowRun).toHaveBeenCalledTimes(2);
+      expect(agent.startWorkflowRun).not.toHaveBeenCalled();
     });
   });
 
@@ -179,12 +198,12 @@ describe("Workflow 控制操作授权", () => {
   it("可信发起人随运行保存，查询和后续快照不能覆盖；管理员也不能自审批", async () => {
     const { service, runs, agent, snapshot, database } = setup();
     await runWithOrganizationAuthorization(identity(["admin"]), async () => {
-      await service.start({ workflowId: "workflow-a", mode: "draft" });
-      expect(runs.getInitiator("run-a")).toBe("alice");
-      runs.saveRun(snapshot, "forged-bob");
-      expect(runs.getInitiator("run-a")).toBe("alice");
-      expect(() => database.database.prepare("update workflow_runs set initiated_by = 'bob' where id = 'run-a'").run()).toThrow(/immutable/);
-      await expect(service.resume("run-a", decision)).rejects.toMatchObject({ statusCode: 403, code: "WORKFLOW_SELF_APPROVAL_FORBIDDEN" });
+      const { id } = await service.start({ workflowId: "workflow-a", mode: "draft" });
+      expect(runs.getInitiator(id)).toBe("alice");
+      runs.saveRun({ ...snapshot, id }, "forged-bob");
+      expect(runs.getInitiator(id)).toBe("alice");
+      expect(() => database.database.prepare("update workflow_runs set initiated_by = 'bob' where id = ?").run(id)).toThrow(/immutable/);
+      await expect(service.resume(id, decision)).rejects.toMatchObject({ statusCode: 403, code: "WORKFLOW_SELF_APPROVAL_FORBIDDEN" });
       expect(agent.workflowRun).not.toHaveBeenCalled();
       expect(agent.resumeWorkflowRun).not.toHaveBeenCalled();
     });
@@ -208,11 +227,11 @@ describe("Workflow 控制操作授权", () => {
 
   it("有审批权的其他成员可重试审批，审计保留真实身份与键哈希，不保存审批正文", async () => {
     const { service, database, runs } = setup();
-    await runWithOrganizationAuthorization(identity(["operator"]), () => service.start({ workflowId: "workflow-a", mode: "draft" }));
+    const { id } = await runWithOrganizationAuthorization(identity(["operator"]), () => service.start({ workflowId: "workflow-a", mode: "draft" }));
     await runWithOrganizationAuthorization(identity(["approver"], "bob"), async () => {
-      await expect(service.resume("run-a", decision)).resolves.toMatchObject({ status: "succeeded" });
-      await expect(service.resume("run-a", decision)).resolves.toMatchObject({ status: "succeeded" });
-      expect(runs.getInitiator("run-a")).toBe("alice");
+      await expect(service.resume(id, decision)).resolves.toMatchObject({ status: "succeeded" });
+      await expect(service.resume(id, decision)).resolves.toMatchObject({ status: "succeeded" });
+      expect(runs.getInitiator(id)).toBe("alice");
       await expect(service.start({ workflowId: "workflow-a", mode: "draft" })).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
     });
     const rows = database.database.prepare("select subject, action, phase, detail_json from organization_audit_events where action = 'workflow.approve'").all();
@@ -222,6 +241,42 @@ describe("Workflow 控制操作授权", () => {
     expect(JSON.stringify(rows)).not.toContain("approval-body-secret");
     expect(JSON.parse(rows[0].detail_json)).toMatchObject({ interruptId: "interrupt-1", decision: "approve", idempotencyKeyHash: expect.stringMatching(/^[a-f0-9]{64}$/) });
     expect(() => database.database.prepare("delete from organization_audit_events").run()).toThrow(/immutable/);
+  });
+
+  it("Agent 已接受但写回索引失败后，保留可查询的运行与可信发起人", async () => {
+    const { service, runs, agent, database, snapshot } = setup();
+    await runWithOrganizationAuthorization(identity(["operator"]), async () => {
+      database.database.exec(`create trigger reject_confirmation before update on workflow_runs
+        when old.status = 'queued' begin select raise(abort, 'confirmation unavailable'); end`);
+      await expect(service.start({ workflowId: snapshot.workflowId, mode: "draft" })).rejects.toMatchObject({
+        statusCode: 500, code: "WORKFLOW_START_UNCONFIRMED", metadata: { runId: expect.any(String) },
+      });
+      const id = String(agent.startWorkflowRun.mock.calls[0]![0].run_id);
+      expect(runs.getRun(id)).toMatchObject({ status: "queued" });
+      expect(runs.getInitiator(id)).toBe("alice");
+      database.database.exec("drop trigger reject_confirmation");
+      const page = await service.listPage(snapshot.workflowId, "10");
+      expect(page.items).toMatchObject([{ id, status: "waiting", initiatedBy: "alice" }]);
+      expect(agent.startWorkflowRun).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("明确的额度拒绝清除启动预留，结果不确定时保留记录以供核实", async () => {
+    const { service, runs, agent, snapshot } = setup();
+    await runWithOrganizationAuthorization(identity(["operator"]), async () => {
+      agent.startWorkflowRun.mockResolvedValueOnce({ ok: true, status: 429, body: { ok: false, error: { code: "WORKFLOW_CONCURRENCY_LIMIT" } } });
+      const start = () => service.start({ workflowId: snapshot.workflowId, mode: "draft" });
+      await expect(start()).rejects.toMatchObject({ statusCode: 429 });
+      expect(service.list(snapshot.workflowId)).toEqual([]);
+      agent.startWorkflowRun.mockResolvedValueOnce({ ok: false, status: 504, body: { ok: false, error: { code: "AGENT_UPSTREAM_TIMEOUT" } } });
+      await expect(start()).rejects.toMatchObject({ statusCode: 504, code: "WORKFLOW_START_UNCONFIRMED" });
+      const id = String(agent.startWorkflowRun.mock.calls[1]![0].run_id);
+      expect(runs.getRun(id)).toMatchObject({ status: "queued" });
+      expect(runs.getInitiator(id)).toBe("alice");
+      agent.workflowRun.mockResolvedValueOnce({ ok: true, status: 404, body: { ok: false, error: { code: "WORKFLOW_RUN_NOT_FOUND" } } });
+      expect(await service.get(id)).toMatchObject({ id, status: "queued", error: { code: "WORKFLOW_START_UNCONFIRMED" } });
+      expect(agent.startWorkflowRun).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("历史运行缺少可信发起人时拒绝审批，不能通过后续写回补成任意用户", async () => {
@@ -237,15 +292,15 @@ describe("Workflow 控制操作授权", () => {
 
   it("跨组织及跨 issuer 的管理员也不能操作运行，内联草稿不能绕过所属组织检查", async () => {
     const { service, agent } = setup();
-    await runWithOrganizationAuthorization(identity(["operator"]), () => service.start({ workflowId: "workflow-a", mode: "draft" }));
+    const { id } = await runWithOrganizationAuthorization(identity(["operator"]), () => service.start({ workflowId: "workflow-a", mode: "draft" }));
     agent.startWorkflowRun.mockClear();
     for (const outsider of [identity(["admin"], "mallory", "org-b"), identity(["admin"], "mallory", "org-a", "other-issuer")]) {
       await runWithOrganizationAuthorization(outsider, async () => {
-        await expect(service.get("run-a")).rejects.toMatchObject({ statusCode: 404 });
-        await expect(service.cancel("run-a")).rejects.toMatchObject({ statusCode: 404 });
-        await expect(service.resume("run-a", decision)).rejects.toMatchObject({ statusCode: 404 });
+        await expect(service.get(id)).rejects.toMatchObject({ statusCode: 404 });
+        await expect(service.cancel(id)).rejects.toMatchObject({ statusCode: 404 });
+        await expect(service.resume(id, decision)).rejects.toMatchObject({ statusCode: 404 });
         const req = new IncomingMessage(new Socket());
-        await expect(service.stream("run-a", req, new ServerResponse(req))).rejects.toMatchObject({ statusCode: 404 });
+        await expect(service.stream(id, req, new ServerResponse(req))).rejects.toMatchObject({ statusCode: 404 });
         await expect(service.start({ workflowId: "workflow-a", mode: "draft", draft: createTestDraft("workflow-a") })).rejects.toMatchObject({ statusCode: 404 });
       });
     }
@@ -263,7 +318,7 @@ describe("Workflow 控制操作授权", () => {
     await expect(service.get("run-a")).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
     agent.startWorkflowRun.mockRejectedValueOnce(new Error("upstream-credential-secret"));
     await runWithOrganizationAuthorization(identity(["operator"]), async () => {
-      await expect(service.start({ workflowId: "workflow-a", mode: "draft" })).rejects.toThrow("upstream-credential-secret");
+      await expect(service.start({ workflowId: "workflow-a", mode: "draft" })).rejects.toMatchObject({ code: "WORKFLOW_START_UNCONFIRMED" });
     });
     const rows = database.database.prepare("select phase, detail_json from organization_audit_events").all();
     expect(rows.map((row) => row.phase)).toEqual(["requested", "failed"]);
@@ -272,12 +327,12 @@ describe("Workflow 控制操作授权", () => {
 
   it("上游返回其他运行时拒绝响应，不写入额外运行或改变发起人", async () => {
     const { service, agent, runs, snapshot } = setup();
-    await runWithOrganizationAuthorization(identity(["operator"]), () => service.start({ workflowId: "workflow-a", mode: "draft" }));
+    const { id } = await runWithOrganizationAuthorization(identity(["operator"]), () => service.start({ workflowId: "workflow-a", mode: "draft" }));
     agent.workflowRun.mockResolvedValueOnce({ ok: true, status: 200, body: { ok: true, run: { ...snapshot, id: "unexpected-run" } } });
     await runWithOrganizationAuthorization(identity(["viewer"], "bob"), async () => {
-      await expect(service.get("run-a")).rejects.toMatchObject({ statusCode: 502, code: "WORKFLOW_AGENT_RESPONSE_INVALID" });
+      await expect(service.get(id)).rejects.toMatchObject({ statusCode: 502, code: "WORKFLOW_AGENT_RESPONSE_INVALID" });
       expect(runs.getRun("unexpected-run")).toBeNull();
-      expect(runs.getInitiator("run-a")).toBe("alice");
+      expect(runs.getInitiator(id)).toBe("alice");
     });
   });
 });

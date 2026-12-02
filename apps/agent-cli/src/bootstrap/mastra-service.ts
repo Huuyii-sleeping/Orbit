@@ -35,7 +35,7 @@ const MASTRA_RUNTIME_VERSION = "1.52.1";
 export async function createMastraAgentService(
   deps: Pick<AgentAppRuntimeDeps, "toolService" | "modelPolicyService" | "model" | "promptSource">,
   host: AgentHost,
-  options: { organizationModels?: MastraWorkflowAgentResolver & Partial<OrganizationTextGenerator> } = {},
+  options: { organizationModels?: MastraWorkflowAgentResolver & Partial<OrganizationTextGenerator>; recoverOrganizationWorkflows?: boolean } = {},
 ): Promise<AgentService> {
   const organizationModels = options.organizationModels ?? createOrganizationModelResolver();
   const modelCatalog = new ModelCatalog();
@@ -93,6 +93,7 @@ export async function createMastraAgentService(
       executors: workflowExecutors,
     }),
   });
+  if (options.recoverOrganizationWorkflows) await workflow.recoverInterruptedRuns();
   const gateway: RuntimeGateway = createRuntimeGateway({ agent, workflow, tools, memory });
   return new AgentService(deps, host, {
     organizationChat,

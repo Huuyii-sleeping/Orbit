@@ -14,6 +14,7 @@ import { currentServiceTenant, serviceTenantOwner } from "@orbit/service-auth";
 import { TenantQuotaError } from "@orbit/service-auth";
 
 type StartWorkflowRequest = {
+  run_id?: unknown;
   workflow: unknown;
   workflow_dependencies?: unknown[];
   agent_dependencies?: unknown[];
@@ -47,7 +48,13 @@ export class WorkflowController {
   async start(@Body() input: StartWorkflowRequest, @Res() res: ServerResponse): Promise<void> {
     try {
       const tenant = currentServiceTenant();
+      if (input.run_id !== undefined && (!tenant || typeof input.run_id !== "string"
+        || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(input.run_id))) {
+        writeJson(res, 400, { ok: false, error: { code: "WORKFLOW_RUN_INVALID", message: "run_id 无效。" } });
+        return;
+      }
       const run = await this.runtime.start({
+        ...(typeof input.run_id === "string" ? { runId: input.run_id } : {}),
         // 不接受请求体伪造 owner；服务身份由 HTTP 鉴权边界建立。
         requestContext: tenant
           ? { ownerId: serviceTenantOwner(tenant), tenantId: tenant.tenantId }
@@ -64,6 +71,7 @@ export class WorkflowController {
       });
       writeJson(res, 201, { ok: true, run });
     } catch (error) {
+      if (writeDrainingResponse(res, error)) return;
       if (error instanceof TenantQuotaError) res.setHeader("Retry-After", error.retryAfterSeconds);
       writeJson(res, error instanceof WorkflowResourceLimitError || error instanceof TenantQuotaError ? error.statusCode : 400, {
         ok: false,
@@ -94,6 +102,10 @@ export class WorkflowController {
       return;
     }
     if (isTerminalWorkflowRunStatus(run.status)) {
+      if (run.status === "cancelled" && currentServiceTenant()) {
+        writeJson(res, 202, { ok: true, run });
+        return;
+      }
       writeJson(res, 409, {
         ok: false,
         error: { code: "WORKFLOW_RUN_TERMINAL", message: `运行已进入终态 ${run.status}。` },
@@ -102,9 +114,10 @@ export class WorkflowController {
       return;
     }
     try {
-      await this.runtime.cancel({ runId });
-      writeJson(res, 202, { ok: true, run });
+      const cancelled = await this.runtime.cancel({ runId });
+      writeJson(res, 202, { ok: true, run: cancelled });
     } catch (error) {
+      if (writeDrainingResponse(res, error)) return;
       const terminal = error instanceof RuntimePortError && error.code === "RUNTIME_TERMINAL_CONFLICT";
       writeJson(res, terminal ? 409 : 400, {
         ok: false,
@@ -201,6 +214,7 @@ export class WorkflowController {
       });
       writeJson(res, 200, { ok: true, run });
     } catch (error) {
+      if (writeDrainingResponse(res, error)) return;
       const conflict = error instanceof RuntimePortError
         && (error.code === "RUNTIME_TERMINAL_CONFLICT" || error.code === "RUNTIME_OWNERSHIP_CONFLICT");
       const missing = error instanceof RuntimePortError && error.code === "RUNTIME_NOT_FOUND";
@@ -213,4 +227,11 @@ export class WorkflowController {
       });
     }
   }
+}
+
+function writeDrainingResponse(res: ServerResponse, error: unknown): boolean {
+  if (!(error instanceof RuntimePortError) || error.code !== "RUNTIME_DRAINING") return false;
+  res.setHeader("Retry-After", "3");
+  writeJson(res, 503, { ok: false, error: { code: "WORKFLOW_RUNTIME_DRAINING", message: error.message } });
+  return true;
 }

@@ -1044,6 +1044,45 @@ describe("mastra/adapters/workflow-runtime-adapter", () => {
     expect(executions.filter((nodeId) => nodeId === "end")).toHaveLength(1);
   });
 
+  it("SaaS 重启收敛中断运行并释放运行名额，已暂停的任务依旧等待", async () => {
+    const { port, root } = await fixture(true);
+    const tenant = { issuer: "https://id.example", tenantId: "org-a", subject: "alice" };
+    const waiting = await runWithServiceTenant(tenant, () => port.start({ workflow: workflow("__suspend__"), mode: "draft" }));
+    await runWithServiceTenant(tenant, async () => {
+      for await (const event of port.events({ runId: waiting.id })) {
+        if (event.type === "run.status" && event.status === "waiting") break;
+      }
+    });
+    await runWithServiceTenant(tenant, () => port.get(waiting.id));
+    const store = new MastraWorkflowRunRepository({ root, persistenceEnabled: true });
+    const record = (await store.get(waiting.id))!;
+    for (let index = 0; index < 4; index++) {
+      const id = `interrupted-${index}`;
+      await store.create({ ...record, nativeRunId: id, snapshot: { ...record.snapshot, id, status: "running", waiting: undefined } });
+    }
+    const executed = vi.fn();
+    const reopened = new MastraWorkflowRuntimeAdapter({
+      root, persistenceEnabled: true,
+      compiler: new MastraWorkflowCompilerAdapter({
+        mastra: (await getOrCreateMastraRuntime({ root, persistenceEnabled: true })).mastra,
+        executors: executorRegistry(executed),
+      }),
+    });
+    await reopened.recoverInterruptedRuns();
+    await reopened.recoverInterruptedRuns();
+    await runWithServiceTenant(tenant, async () => {
+      expect(await reopened.get(waiting.id)).toMatchObject({ status: "waiting" });
+      expect(await reopened.get("interrupted-0")).toMatchObject({ status: "failed", error: { code: "WORKFLOW_RUN_INTERRUPTED" } });
+      const replay = [];
+      for await (const event of reopened.events({ runId: "interrupted-0", signal: AbortSignal.timeout(1_000) })) replay.push(event);
+      expect(replay.filter((event) => event.type === "run.status" && event.status === "failed")).toHaveLength(1);
+      expect(executed).not.toHaveBeenCalled();
+      const next = await reopened.start({ workflow: workflow("done"), mode: "draft" });
+      for await (const _event of reopened.events({ runId: next.id })) { /* 等待新运行结束 */ }
+      expect(await reopened.get(next.id)).toMatchObject({ status: "succeeded" });
+    });
+  });
+
   it("AgentRuntimePort 子事件经 outputWriter 映射为带 childRunId 的 Workflow 产品事件", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "orbit-mastra-workflow-agent-events-"));
     roots.push({ root, persistenceEnabled: false });

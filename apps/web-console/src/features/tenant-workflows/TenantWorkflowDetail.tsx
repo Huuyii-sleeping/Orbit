@@ -34,6 +34,9 @@ export function TenantWorkflowDetail({ draft, session, onSaved, onSessionInvalid
   const failure = (reason: unknown) => {
     if (!live.current) return;
     if (reason instanceof ApiRequestError && (reason.status === 401 || reason.code === "ORGANIZATION_CONTEXT_CHANGED")) onSessionInvalid();
+    else if (reason instanceof ApiRequestError && reason.code === "WORKFLOW_START_UNCONFIRMED" && typeof reason.metadata.runId === "string") {
+      setError(`启动结果待确认。请刷新历史并核对运行 ID ${reason.metadata.runId} 后再决定是否重试。`);
+    }
     else setError(getErrorMessage(reason));
   };
   const reload = async () => {
@@ -136,7 +139,7 @@ export function TenantWorkflowDetail({ draft, session, onSaved, onSessionInvalid
       </> : null}
       <h3>运行记录</h3><p className="tenant-caption">未完成运行优先。选中后读取最新状态。</p>
       {statusRefreshIncomplete ? <p role="status">部分运行状态暂未核实，请稍后刷新。</p> : null}
-      <div className="tenant-run-list">{runs.map((run) => <button key={run.id} aria-pressed={run.id === runId} onClick={() => setRunId(run.id)}>{run.id} · {run.status}</button>)}</div>
+      <div className="tenant-run-list">{runs.map((run) => <button key={run.id} aria-pressed={run.id === runId} onClick={() => setRunId(run.id)}>{run.id} · {run.status === "queued" ? "启动待确认" : run.status}</button>)}</div>
       {nextCursor ? <button type="button" disabled={busy || loading || loadingMore} onClick={() => void loadMore()}>{loadingMore ? "正在加载…" : "查看更多运行"}</button> : null}
       {!loading && !runs.length ? <p>暂无运行。</p> : null}
       <form onSubmit={(event) => { event.preventDefault(); setRunId(lookupId.trim()); }}>

@@ -10,6 +10,9 @@ import { createNestAgentHttpServer } from "../nest/server.js";
 import { createMastraAgentService } from "../bootstrap/mastra-service.js";
 import { getDefaultModel } from "../config/config.js";
 import { resolveAgentDeploymentMode, type AgentDeploymentMode } from "../nest/agent-tenant.middleware.js";
+import { isLocalPersistenceEnabled } from "../config/runtime-config.js";
+import { acquireRuntimeDirectoryLock } from "../mastra/storage/runtime-directory-lock.js";
+import { shutdownMastraRuntime } from "../mastra/instance/factory.js";
 
 /** CLI/daemon 宿主真正需要的最小 HTTP server 生命周期接口。 */
 export type AgentServerLike = {
@@ -43,25 +46,50 @@ export async function runServer(options: RunServerOptions = {}): Promise<AgentSe
   if (mode === "saas" && !agentServiceToken) throw new Error("SaaS Agent requires service credentials");
   const bindAddress = options.bindAddress ?? resolveAgentHttpHost();
   assertAgentServiceListenAddress(bindAddress, agentServiceToken);
-  let service = options.service;
-  if (!service) {
-    const host = options.host ?? new AgentHost();
-    await host.initialize();
-    // HTTP 工作台允许先启动再配置连接；未选择模型时在执行前明确报错。
-    service = await createMastraAgentService(options.app ?? createAgentAppRuntime({ model: getDefaultModel() }), host);
+  const releaseRuntime = mode === "saas" && isLocalPersistenceEnabled() ? await acquireRuntimeDirectoryLock() : undefined;
+  let server: AgentServerLike | undefined;
+  try {
+    let service = options.service;
+    if (!service) {
+      const host = options.host ?? new AgentHost();
+      await host.initialize();
+      // HTTP 工作台允许先启动再配置连接；未选择模型时在执行前明确报错。
+      service = await createMastraAgentService(options.app ?? createAgentAppRuntime({ model: getDefaultModel() }), host, {
+        recoverOrganizationWorkflows: mode === "saas",
+      });
+    }
+    const http = options.serverFactory
+      ? await options.serverFactory(service)
+      : await createNestAgentHttpServer(service, {
+        enableShutdownHooks: options.enableShutdownHooks ?? true, agentServiceToken, mode, releaseRuntime,
+      });
+    server = http;
+    if (options.serverFactory && releaseRuntime) http.once("close", releaseRuntime);
+    const targetPort = options.port ?? resolveAgentHttpPort();
+    const output = options.output ?? process.stdout;
+    await new Promise<void>((resolve, reject) => {
+      http.once("error", reject);
+      http.listen(targetPort, bindAddress, () => resolve());
+    });
+    const urlHost = bindAddress.includes(":") ? `[${bindAddress}]` : bindAddress;
+    output.write(`agent service listening on http://${urlHost}:${targetPort}\n`);
+    return http;
+  } catch (error) {
+    if (releaseRuntime) {
+      try {
+        if (server) {
+          const failedServer = server;
+          await new Promise<void>((resolve, reject) => failedServer.close((failure) => failure ? reject(failure) : resolve()));
+        } else {
+          await shutdownMastraRuntime();
+        }
+        releaseRuntime();
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], "Agent startup and cleanup failed");
+      }
+    }
+    throw error;
   }
-  const server = options.serverFactory
-    ? await options.serverFactory(service)
-    : await createNestAgentHttpServer(service, { enableShutdownHooks: options.enableShutdownHooks ?? true, agentServiceToken, mode });
-  const targetPort = options.port ?? resolveAgentHttpPort();
-  const output = options.output ?? process.stdout;
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(targetPort, bindAddress, () => resolve());
-  });
-  const urlHost = bindAddress.includes(":") ? `[${bindAddress}]` : bindAddress;
-  output.write(`agent service listening on http://${urlHost}:${targetPort}\n`);
-  return server;
 }
 
 function isDirectRun(): boolean {

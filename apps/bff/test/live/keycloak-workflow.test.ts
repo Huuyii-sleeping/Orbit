@@ -3,6 +3,7 @@ import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import Database from "better-sqlite3";
 import { builtinNodeRegistry } from "@orbit/workflow-core";
 import { createBffHttpServer } from "../../src/server.js";
 import { ORGANIZATION_WORKFLOW_APPROVAL_POLICY } from "../../src/identity/workflow-approval-policy.js";
@@ -108,11 +109,25 @@ describe.skipIf(!process.env.ORBIT_KEYCLOAK_FIXTURE_PATH)("真实 Keycloak Organ
     const unattendedRelease = await request(bob, `/api/sops/${unattended.id}/publish`, { expectedRevision: 0 });
     expect(unattendedRelease.status).toBe(201);
     const unattendedVersion = (await unattendedRelease.json() as { data: { id: string } }).data.id;
-    const unattendedStart = await request(operator, "/api/workflow-runs", { workflowId: unattended.id, versionId: unattendedVersion, mode: "production" });
-    expect(unattendedStart.status).toBe(201);
-    const unattendedRun = (await unattendedStart.json() as { data: { id: string; status: string } }).data;
-    expect(unattendedRun.status).toBe("running");
     const listPath = `/api/workflow-runs?workflowId=${unattended.id}`;
+    const sqlite = new Database(join(root, "sops", "workflows.sqlite"), { fileMustExist: true });
+    let unattendedRun: { id: string; status: string; initiatedBy: string };
+    try {
+      sqlite.exec(`create trigger fail_run_confirmation before update on workflow_runs
+        when old.workflow_id = 'keycloak-unattended-workflow' and old.status = 'queued'
+        begin select raise(abort, 'simulated projection write failure'); end`);
+      const unattendedStart = await request(operator, "/api/workflow-runs", { workflowId: unattended.id, versionId: unattendedVersion, mode: "production" });
+      expect(unattendedStart.status).toBe(500);
+      const rejectedStart = await unattendedStart.json() as { error: { code: string; runId: string } };
+      expect(rejectedStart.error).toMatchObject({ code: "WORKFLOW_START_UNCONFIRMED", runId: expect.any(String) });
+      const unconfirmed = await request(operator, listPath);
+      expect(unconfirmed.status).toBe(200);
+      [unattendedRun] = (await unconfirmed.json() as { data: [typeof unattendedRun] }).data;
+      expect(unattendedRun).toMatchObject({ id: rejectedStart.error.runId, status: "queued", initiatedBy: expect.any(String) });
+    } finally {
+      sqlite.exec("drop trigger if exists fail_run_confirmation");
+      sqlite.close();
+    }
     await expect.poll(async () => {
       const response = await request(operator, `${listPath}&limit=10`);
       expect(response.status).toBe(200);
@@ -120,7 +135,7 @@ describe.skipIf(!process.env.ORBIT_KEYCLOAK_FIXTURE_PATH)("真实 Keycloak Organ
       return data.items.find((item) => item.id === unattendedRun.id)?.status;
     }).toBe("succeeded");
     expect(await (await request(operator, listPath)).json()).toMatchObject({
-      data: [expect.objectContaining({ id: unattendedRun.id, status: "succeeded" })],
+      data: [expect.objectContaining({ id: unattendedRun.id, status: "succeeded", initiatedBy: unattendedRun.initiatedBy })],
     });
 
     const command = { workflowId: workflow.id, versionId: version.id, mode: "production" };

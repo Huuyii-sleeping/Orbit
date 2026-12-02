@@ -152,6 +152,13 @@ export class MastraWorkflowRunRepository {
     return result;
   }
 
+  /** 启动时列出需要确认结果的组织运行。 */
+  async listInterruptedCandidates() {
+    const { records } = await this.repository.read();
+    return Object.values(records).filter(({ tenant, snapshot }) =>
+      tenant && (snapshot.status === "running" || snapshot.status === "queued"));
+  }
+
   /** 仅撤销尚未开始执行的预留记录，不能据此移除已经运行的任务。 */
   async discardUnstarted(runId: string, nativeRunId: string): Promise<void> {
     await this.repository.update((envelope) => {

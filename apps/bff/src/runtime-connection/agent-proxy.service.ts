@@ -66,7 +66,7 @@ export class AgentProxyService {
       const body = raw.trim() ? (JSON.parse(raw) as unknown) : {};
       const retryAfter = Number(response.headers.get("retry-after"));
       return { ok: true, status: response.status, body,
-        ...(response.status === 429 && Number.isSafeInteger(retryAfter) && retryAfter > 0
+        ...((response.status === 429 || response.status === 503) && Number.isSafeInteger(retryAfter) && retryAfter > 0
           ? { retryAfterSeconds: Math.min(retryAfter, 3_600) } : {}),
       };
     } catch (error) {

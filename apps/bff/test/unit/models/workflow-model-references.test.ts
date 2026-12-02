@@ -107,7 +107,7 @@ describe("Workflow 的组织模型引用校验", () => {
     const draft = createTestDraft(); draft.nodes.splice(1, 0, llm(connection.reference));
     draft.edges = [{ id: "a", source: { nodeId: "start", portId: "out" }, target: { nodeId: "model", portId: "in" } },
       { id: "b", source: { nodeId: "model", portId: "text" }, target: { nodeId: "end", portId: "in" } }];
-    const startWorkflowRun = vi.fn(async () => ({ ok: false as const, status: 403, body: { error: { code: "SAAS_CAPABILITY_NOT_ISOLATED" } } }));
+    const startWorkflowRun = vi.fn(async () => ({ ok: true as const, status: 403, body: { ok: false, error: { code: "SAAS_CAPABILITY_NOT_ISOLATED" } } }));
     const agent = { startWorkflowRun, workflowRun: vi.fn(), cancelWorkflowRun: vi.fn(), resumeWorkflowRun: vi.fn(), workflowEventStream: vi.fn() };
     const operations = new OrganizationOperationsService(database);
     const requirePermission = vi.spyOn(operations, "require");
@@ -116,6 +116,7 @@ describe("Workflow 的组织模型引用校验", () => {
       service.createDraft(draft);
       const version = await service.publish(draft.id, { expectedRevision: 0 });
       await expect(runs.start({ workflowId: draft.id, mode: "production", versionId: version.id })).rejects.toMatchObject({ code: "SAAS_CAPABILITY_NOT_ISOLATED" });
+      expect(runs.list(draft.id)).toEqual([]);
       expect(startWorkflowRun).toHaveBeenCalledTimes(1);
       expect(requirePermission).toHaveBeenCalledWith("model.use");
       models.setDeleted(connection.id, 1, true);

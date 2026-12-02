@@ -2,7 +2,8 @@ import { assertOrganizationWorkflowModels } from "../models/workflow-model-refer
 import { OrganizationModelConnectionsRepository } from "../models/organization-model-connections.repository.js";
 import type { BrowserWorkflowRun, BrowserWorkflowRunPage } from "@orbit/runtime-contracts";
 import { parseWorkflowRunPagination, workflowRunActivityCursor } from "./workflow-run-pagination.js";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { OrganizationOperationsService } from "../identity/organization-operations.service.js";
 import { organizationWorkflowApprovalPolicies } from "../identity/workflow-approval-policy.js";
 import { writeStreamChunk } from "../stream-utils.js";
@@ -74,6 +75,12 @@ function runFrom(result: ProxyResult, expected: { id?: string; workflowId?: stri
   return run as WorkflowRunSnapshot;
 }
 
+function startRejection(result: ProxyResult): boolean {
+  if (!result.ok || asObject(result.body).ok !== false) return false;
+  if ([400, 401, 403, 413, 422, 429].includes(result.status)) return true;
+  return result.status === 503 && asObject(asObject(result.body).error).code === "WORKFLOW_RUNTIME_DRAINING";
+}
+
 /** workflow-runs 控制面：解析权威版本、代理 Agent、建立运行索引并转发 SSE。 */
 @Injectable()
 export class WorkflowRunsService {
@@ -124,7 +131,9 @@ export class WorkflowRunsService {
   }
 
   private async launch(workflow: WorkflowDraft | WorkflowVersion, input: StartWorkflowRunInput, agentDependencies: AgentVersion[]) {
-    return this.operations.perform("workflow.run", { type: "workflow", id: "workflowId" in workflow ? workflow.workflowId : workflow.id }, async (actor) => {
+    const workflowId = "workflowId" in workflow ? workflow.workflowId : workflow.id;
+    const runId = this.storage.isTenantScoped ? randomUUID() : undefined;
+    return this.operations.perform("workflow.run", { type: "workflow", id: workflowId }, async (actor) => {
       const workflowDependencies = this.workflowDependencies(workflow.nodes);
       const command = {
         workflow,
@@ -139,12 +148,27 @@ export class WorkflowRunsService {
         inputs: asObject(input.inputs),
         target_node_id: input.targetNodeId,
         node_inputs: asObject(input.nodeInputs),
+        ...(runId ? { run_id: runId } : {}),
       };
       assertWorkflowJsonBudget(command, WORKFLOW_PAYLOAD_LIMITS.commandBytes);
-      const result = await this.agent.startWorkflowRun(command);
-      const run = runFrom(result, { workflowId: "workflowId" in workflow ? workflow.workflowId : workflow.id });
-      this.runs.saveRun(run, actor?.subject);
-      return run;
+      if (runId) this.runs.saveRun({ id: runId, workflowId, mode: input.mode, status: "queued",
+        createdAt: Date.now(), inputs: {}, nodeRuns: {} }, actor?.subject);
+      let rejected = false;
+      try {
+        const result = await this.agent.startWorkflowRun(command);
+        rejected = startRejection(result);
+        if (runId && rejected) this.runs.discardQueued(runId);
+        const run = runFrom(result, { id: runId, workflowId });
+        if (runId && !isTerminalWorkflowRunStatus(run.status)) this.runs.confirmQueued(run);
+        else this.runs.saveRun(run, actor?.subject);
+        return run;
+      } catch (error) {
+        if (!runId || rejected) throw error;
+        throw new WorkflowRunControlError(
+          error instanceof WorkflowRunControlError && error.statusCode >= 500 ? error.statusCode : 500,
+          "WORKFLOW_START_UNCONFIRMED", "启动结果待确认，请刷新运行历史并核对运行 ID。", { runId },
+        );
+      }
     });
   }
 
@@ -187,7 +211,15 @@ export class WorkflowRunsService {
     const key = JSON.stringify([issuer, tenantId, workflowId, id]);
     const existing = this.statusRefreshes.get(key);
     if (existing) return existing;
-    const check = this.agent.workflowRun(id, AbortSignal.timeout(2_000)).then((response) => {
+    const check = (async () => {
+      const deadline = AbortSignal.timeout(2_000);
+      let response = await this.agent.workflowRun(id, AbortSignal.any([deadline, AbortSignal.timeout(800)]));
+      // 只重试一次读取。启动、审批和取消等写入继续由调用者确认结果。
+      if (!response.ok && (response.status === 502 || response.status === 504) && !deadline.aborted) {
+        try { await delay(250, undefined, { signal: deadline }); }
+        catch (error) { if (deadline.aborted) return false; throw error; }
+        response = await this.agent.workflowRun(id, deadline);
+      }
       let run: WorkflowRunSnapshot;
       try { run = runFrom(response, { id, workflowId }); }
       catch (error) {
@@ -196,8 +228,9 @@ export class WorkflowRunsService {
       }
       // 活动运行的中间状态由事件和运行详情更新。终态可安全补写。
       if (isTerminalWorkflowRunStatus(run.status)) this.runs.saveRun(run);
+      else this.runs.confirmQueued(run);
       return true;
-    });
+    })();
     this.statusRefreshes.set(key, check);
     try { return await check; }
     finally { this.statusRefreshes.delete(key); }
@@ -212,8 +245,15 @@ export class WorkflowRunsService {
   /** 查询 Agent 最新快照并同步本地索引。 */
   async get(runId: string): Promise<BrowserWorkflowRun> {
     this.operations.require("workflow.read");
-    this.requireOwnedRun(runId);
-    const run = runFrom(await this.agent.workflowRun(runId), { id: runId });
+    const projected = this.requireOwnedRun(runId);
+    const response = await this.agent.workflowRun(runId);
+    if (projected?.status === "queued" && response.ok && response.status === 404
+      && asObject(asObject(response.body).error).code === "WORKFLOW_RUN_NOT_FOUND") {
+      return { ...projected, initiatedBy: this.runs.getInitiator(runId), error: {
+        code: "WORKFLOW_START_UNCONFIRMED", message: "Agent 尚无此运行的记录。请保留运行 ID 供运维核对。",
+      } };
+    }
+    const run = runFrom(response, { id: runId, workflowId: projected?.workflowId });
     this.runs.saveRun(run);
     return { ...run, initiatedBy: this.runs.getInitiator(runId) };
   }
@@ -342,11 +382,14 @@ export class WorkflowRunsService {
     return this.runs.getRun(runId);
   }
 
-  private requireOwnedRun(runId: string): void {
+  private requireOwnedRun(runId: string) {
     // 本地模式继续允许访问 Agent 已有运行；SaaS 必须先找到当前租户的持久化归属。
-    if (this.storage.tenantScope().issuer && !this.runs.getRun(runId)) {
+    if (!this.storage.tenantScope().issuer) return null;
+    const run = this.runs.getRun(runId);
+    if (!run) {
       throw new WorkflowRunControlError(404, "WORKFLOW_RUN_NOT_FOUND", `Workflow run ${runId} 不存在。`);
     }
+    return run;
   }
 
   private resolveDraft(workflowId: string, inlineDraft: StartWorkflowRunInput["draft"]) {

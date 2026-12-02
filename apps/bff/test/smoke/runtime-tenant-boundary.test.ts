@@ -34,11 +34,24 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-async function startAgent(root: string) {
+async function startAgent(root: string, modelDelayMs?: number) {
   const entry = new URL("../../../agent-cli/src/entrypoints/server.ts", import.meta.url).href;
   const config = fileURLToPath(new URL("../../../agent-cli/tsconfig.json", import.meta.url));
+  const withModel = modelDelayMs === undefined ? "" : `
+    import { createMastraAgentService } from ${JSON.stringify(new URL("../../../agent-cli/src/bootstrap/mastra-service.ts", import.meta.url).href)};
+    import { createAgentAppRuntime } from ${JSON.stringify(new URL("../../../agent-cli/src/bootstrap/app-runtime.ts", import.meta.url).href)};
+    import { AgentHost } from ${JSON.stringify(new URL("../../../agent-cli/src/host/agent-host.ts", import.meta.url).href)};
+    import { setTimeout as delay } from "node:timers/promises";
+    const host = new AgentHost();
+    await host.initialize();
+    const service = await createMastraAgentService(createAgentAppRuntime({ model: "fixture" }), host, {
+      recoverOrganizationWorkflows: true,
+      organizationModels: { stream: async ({ signal }) => { await delay(${modelDelayMs}, undefined, { signal }); return { text: "finished" }; } },
+    });
+  `;
   const program = `import { runServer } from ${JSON.stringify(entry)};
-    const server = await runServer({ port: 0 });
+    ${withModel}
+    const server = await runServer({ port: 0 ${withModel ? ", service" : ""} });
     console.log('READY:' + server.address().port);`;
   const child = spawn(process.execPath, ["--import", createRequire(import.meta.url).resolve("tsx"), "--input-type=module", "--eval", program], {
     cwd: root,
@@ -78,6 +91,77 @@ function approvalWorkflow() {
 }
 
 describe("真实 Agent 进程的租户授权链路", () => {
+  it("第二个 Agent 拒绝打开同一运行目录，进程被杀后新 Agent 可接管目录", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orbit-runtime-lock-")); roots.push(root);
+    const base = await startAgent(root);
+    const owner = children.at(-1)!;
+    await expect(startAgent(root)).rejects.toThrow("Agent runtime directory is already in use");
+    expect((await fetch(`${base}/health`, { headers: { Authorization: `Bearer ${token}` } })).status).toBe(200);
+    const exited = once(owner, "exit");
+    owner.kill("SIGKILL");
+    await exited;
+    const recovered = await startAgent(root);
+    expect((await fetch(`${recovered}/health`, { headers: { Authorization: `Bearer ${token}` } })).status).toBe(200);
+  }, 20_000);
+
+  it.each(["SIGKILL", "SIGTERM"] as const)("%s 中断执行后收敛并释放名额，审批可继续", async (signal) => {
+    const root = await mkdtemp(join(tmpdir(), "orbit-runtime-interrupted-")); roots.push(root);
+    let base = await startAgent(root, 60_000);
+    const activeAgent = children.at(-1)!;
+    const proxy = () => new AgentProxyService({ agentBaseUrl: base, agentServiceToken: token, requestTimeoutMs: 5_000 });
+    const workflow = createTestDraft("interrupted-workflow");
+    const llm = builtinNodeRegistry.get("llm")!;
+    const config = { ...llm.createDefaultConfig(), model: "fixture", prompt: { kind: "literal" as const, value: "Hold" } };
+    workflow.nodes.splice(1, 0, { kind: "builtin", id: "llm", type: "llm", version: llm.version, label: "LLM", position: { x: 0, y: 80 }, config, ports: llm.createPorts(config) });
+    workflow.edges = [
+      { id: "a", source: { nodeId: "start", portId: "out" }, target: { nodeId: "llm", portId: "in" } },
+      { id: "b", source: { nodeId: "llm", portId: "text" }, target: { nodeId: "end", portId: "in" } },
+    ];
+    const start = async (draft: typeof workflow) => {
+      const response = await proxy().startWorkflowRun({ workflow: draft, mode: "draft", approval_policy_ids: ["policy-1"] });
+      expect(response.status, JSON.stringify(response.body)).toBe(201);
+      return (response.body as { run: { id: string } }).run.id;
+    };
+    await runWithTenant(alpha, async () => {
+      const waitingId = await start(approvalWorkflow());
+      await expect.poll(async () => (await proxy().workflowRun(waitingId)).body).toMatchObject({ run: { status: "waiting" } });
+      const activeId = await start(workflow);
+      await expect.poll(async () => (await proxy().workflowRun(activeId)).body).toMatchObject({ run: { nodeRuns: { llm: { status: "running" } } } });
+      for (let index = 2; index < TENANT_WORKFLOW_QUOTAS.unfinishedRuns; index++) await start(workflow);
+      expect((await proxy().startWorkflowRun({ workflow, mode: "draft" })).status).toBe(429);
+      const sse = await proxy().workflowEventStream(waitingId, "", undefined, AbortSignal.timeout(15_000));
+      expect(sse.status).toBe(200);
+      const streamEnded = sse.text().then((body) => ({ body }), (error: unknown) => ({ error }));
+      const startedAt = Date.now();
+      const exited = once(activeAgent, "exit");
+      activeAgent.kill(signal);
+      expect(await exited).toEqual([null, signal]);
+      if (signal === "SIGTERM") expect(await streamEnded).toMatchObject({ body: expect.stringContaining("event: shutdown") });
+      else expect(await streamEnded).toMatchObject({ error: expect.any(Error) });
+      base = await startAgent(root, 0);
+      expect((await proxy().workflowRun(activeId)).body).toMatchObject({ run: { status: "failed", error: { code: "WORKFLOW_RUN_INTERRUPTED" } } });
+      expect((await proxy().workflowRun(waitingId)).body).toMatchObject({ run: { status: "waiting" } });
+      const waiting = (await proxy().workflowRun(waitingId)).body as { run: { waiting: { waiting: { interruptId: string } } } };
+      const interruptId = waiting.run.waiting.waiting.interruptId;
+      const approve = () => proxy().resumeWorkflowRun(waitingId, {
+        step_id: "approval", resume_data: { interruptId, action: "approve", data: {} },
+        interrupt: { interrupt_id: interruptId, action: "approve", idempotency_key: "after-restart" },
+      });
+      for (const response of await Promise.all([approve(), approve()])) {
+        expect(response.body).toMatchObject({ run: { status: "succeeded" } });
+      }
+      const toCancel = await start(approvalWorkflow());
+      await expect.poll(async () => (await proxy().workflowRun(toCancel)).body).toMatchObject({ run: { status: "waiting" } });
+      for (const response of await Promise.all([proxy().cancelWorkflowRun(toCancel), proxy().cancelWorkflowRun(toCancel)])) {
+        expect(response.status).toBe(202);
+        expect(response.body).toMatchObject({ run: { status: "cancelled" } });
+      }
+      const healthy = await start(workflow);
+      await expect.poll(async () => (await proxy().workflowRun(healthy)).body).toMatchObject({ run: { status: "succeeded" } });
+      expect(Date.now() - startedAt).toBeLessThan(20_000);
+    });
+  }, 30_000);
+
   it("组织运行额度在并发、waiting 和进程重启后成立，取消释放额度并保留其他组织容量", async () => {
     const root = await mkdtemp(join(tmpdir(), "orbit-runtime-concurrency-")); roots.push(root);
     let base = await startAgent(root);
@@ -96,6 +180,7 @@ describe("真实 Agent 进程的租户授权链路", () => {
       await expect.poll(async () => (await Promise.all(runIds.map((id) => proxy().workflowRun(id))))
         .every((result) => (result.body as { run: { status: string } }).run.status === "waiting")).toBe(true);
     });
+
     await stop(children[0]); base = await startAgent(root);
     expect(await start()).toMatchObject({ status: 429, body: { error: { code: "WORKFLOW_CONCURRENCY_LIMIT" } } });
     const other = await start(beta); expect(other.status).toBe(201);

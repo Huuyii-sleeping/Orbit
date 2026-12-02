@@ -27,6 +27,8 @@ export type CreateNestAgentServerOptions = AgentServiceAuthOptions & {
   mastra?: Mastra;
   runtimeRoot?: string;
   cleanupMastra?: () => Promise<void>;
+  /** 持久化宿主完成关闭后释放运行目录。 */
+  releaseRuntime?: () => void;
   enableShutdownHooks?: boolean;
 };
 
@@ -93,7 +95,8 @@ export async function createNestAgentHttpServer(
 ): Promise<AgentServerLike> {
   // 生产缺少凭据时必须先失败，不能先初始化数据库或 Runtime。
   const token = resolveAgentServiceToken(options);
-  const tenantBoundary = createAgentTenantMiddleware(resolveAgentDeploymentMode(options.mode), token);
+  const mode = resolveAgentDeploymentMode(options.mode);
+  const tenantBoundary = createAgentTenantMiddleware(mode, token);
   const sharedRuntime = options.mastra
     ? null
     : await getOrCreateMastraRuntime({ root: options.runtimeRoot });
@@ -101,24 +104,24 @@ export async function createNestAgentHttpServer(
   if (!mastra) throw new Error("Mastra runtime is required to create the Nest Agent service");
   let cleaned = false;
   const traffic = createTenantHttpLimits();
-  const cleanupMastra = async () => {
+  const cleanupMastra = async (signal?: string) => {
     if (cleaned) return;
     cleaned = true;
     traffic.close();
     await service.organizationChat?.close();
     if (options.cleanupMastra) {
       await options.cleanupMastra();
-      return;
-    }
-    if (sharedRuntime) {
+    } else if (sharedRuntime) {
       await shutdownMastraRuntime({ root: options.runtimeRoot });
-      return;
+    } else {
+      await mastra.shutdown();
     }
-    await mastra.shutdown();
+    // 信号停机可能仍有超过等待时限的执行，进程退出才释放独占锁。
+    if (!signal) options.releaseRuntime?.();
   };
   const app = await NestFactory.create<NestExpressApplication>(
     AgentAppModule.register({ service, mastra, cleanupMastra }),
-    { logger: false },
+    { logger: false, forceCloseConnections: mode === "saas" },
   );
   app.use(createAgentServiceAuthMiddleware(token));
   app.use(tenantBoundary);

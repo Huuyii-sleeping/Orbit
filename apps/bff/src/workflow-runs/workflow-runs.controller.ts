@@ -13,7 +13,9 @@ async function respond(res: ServerResponse, statusCode: number, action: () => Pr
     writeJson(res, statusCode, { ok: true, data: await action() });
   } catch (error) {
     if (error instanceof OrganizationModelConnectionError || error instanceof WorkflowRunControlError || error instanceof OrganizationAuthorizationError || error instanceof WorkflowResourceLimitError) {
-      if (error instanceof WorkflowRunControlError && error.statusCode === 429) res.setHeader("Retry-After", String(error.metadata.retryAfterSeconds ?? 60));
+      if (error instanceof WorkflowRunControlError && (error.statusCode === 429 || error.metadata.retryAfterSeconds !== undefined)) {
+        res.setHeader("Retry-After", String(error.metadata.retryAfterSeconds ?? 60));
+      }
       writeJson(res, error.statusCode, errorPayload(error.code, error.message, "metadata" in error ? error.metadata : {}));
       return;
     }
