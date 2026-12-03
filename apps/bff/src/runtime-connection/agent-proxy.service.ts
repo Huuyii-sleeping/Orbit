@@ -89,6 +89,14 @@ export class AgentProxyService {
     return this.proxyJson({ method: "GET", pathname: "/health" });
   }
 
+  /** 通过受信连接读取 Agent 就绪信号，只返回探针结论。 */
+  async isReady(signal: AbortSignal): Promise<boolean> {
+    const result = await this.proxyJson({ method: "GET", pathname: "/ready", signal });
+    if (!result.ok || result.status !== 200) return false;
+    const body = getObject(result.body);
+    return body.ok === true && body.ready === true;
+  }
+
   async sessions(): Promise<ProxyResult> {
     return this.proxyJson({ method: "GET", pathname: "/sessions" });
   }

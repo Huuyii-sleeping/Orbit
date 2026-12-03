@@ -42,6 +42,7 @@ AGENT_SERVICE_BASE_URL=http://127.0.0.1:3181
 | `POST /auth/backchannel-logout` | IdP 验签注销通知 |
 | `GET /api/auth/config` | 公开部署模式和受限入口状态，不返回秘密；供页面在装配前识别模式 |
 | `GET /api/healthz` | 无身份的最小存活探针 |
+| `GET /api/readyz` | 无身份的就绪探针。启用受限工作流后检查内部 Agent 就绪状态 |
 | `GET /api/auth/session`、`GET /api/auth/tenants` | 当前身份和已验证成员组织 |
 | `POST /api/auth/tenant`、`POST /api/auth/logout` | 选择成员组织、本地注销 |
 | `GET/PUT /api/profile`、`GET/PATCH /api/settings` | 按 issuer、组织 ID、用户 ID 隔离的个人配置 |
@@ -70,7 +71,7 @@ BFF 的 OIDC 边界建立 `(issuer, tenantId, subject)` 可信异步上下文。
 
 Agent 先验证内部 Bearer token，再校验单一、格式正确的租户 header。该 header 使用 Base64URL 编码 JSON，只是内部身份载体，不是签名令牌；可信性来自服务凭据和受控传输。持有内部服务令牌的调用方可代表组织执行受支持操作，必须按服务账户管理和轮换令牌。
 
-`AGENT_MODE=saas` 时，除携带服务凭据的 `GET /health` 外，缺少租户身份的请求均返回 `401`。租户请求目前只进入 Workflow 创建、查询、取消、恢复和事件 API；Session、Memory、模型配置、全局事件以及 `/internal/mastra/*` 等未隔离入口返回 `403`。开发环境默认 `local`；本地旧请求不能读取租户运行，租户请求也不能读取旧本地运行。
+`AGENT_MODE=saas` 时，内部探针 `GET /health` 和 `GET /ready` 只需服务凭据。其余请求缺少租户身份时返回 `401`。租户请求目前只进入 Workflow 创建、查询、取消、恢复和事件 API；Session、Memory、模型配置、全局事件以及 `/internal/mastra/*` 等未隔离入口返回 `403`。开发环境默认 `local`；本地旧请求不能读取租户运行，租户请求也不能读取旧本地运行。
 
 Runtime 在创建运行时持久化组织身份，并从 issuer 与组织 ID 派生执行 owner，忽略请求体伪造的 owner。运行归属不可修改；查询、取消、恢复和 SSE 在读取事件或操作 Mastra snapshot 前，均比较当前组织与持久化组织。不同组织或不同 issuer 的请求返回与不存在记录相同的 `404`。同组织成员共享运行；重启后继续使用持久化归属，审批幂等回执仍绑定原 run。
 

@@ -5,6 +5,10 @@ import { writeSseEvent } from "./http.js";
 @Injectable()
 export class OrbitShutdownService implements BeforeApplicationShutdown {
   private readonly sseClients = new Set<ServerResponse>();
+  private draining = false;
+
+  /** 用于就绪探针判断 Agent 是否还在接受新流量。 */
+  get isDraining(): boolean { return this.draining; }
 
   /** 登记 Orbit 产品 SSE；连接自行关闭时立即解除登记。 */
   registerSseClient(res: ServerResponse): () => void {
@@ -25,6 +29,7 @@ export class OrbitShutdownService implements BeforeApplicationShutdown {
   }
 
   beforeApplicationShutdown(): void {
+    this.draining = true;
     this.closeSseClients();
   }
 }

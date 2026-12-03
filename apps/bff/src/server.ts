@@ -16,6 +16,8 @@ import { ModelInvocationsService } from "./models/model-invocations.service.js";
 import { mountModelRuntimeHttp } from "./models/model-runtime-http.js";
 import { mountSessionRuntimeHttp } from "./sessions/session-runtime-http.js";
 import { OrganizationSessionsService } from "./sessions/organization-sessions.service.js";
+import { AgentProxyService } from "./runtime-connection/agent-proxy.service.js";
+import { mountServiceProbes } from "./runtime-connection/service-probes-http.js";
 
 export type BffServerOptions = AppModuleOptions & IdentityOptions;
 
@@ -31,6 +33,11 @@ export async function createBffHttpServer(options: BffServerOptions): Promise<Se
       organizationChatEnabled: identityConfig.mode === "saas" && identityConfig.chatAccess === "restricted" }), { logger: ["error"] });
     // 公开最小能力，让 Web 在装配业务模块前决定登录与受限入口；不泄露 IdP 配置。
     const expressApp: Express = app.getHttpAdapter().getInstance();
+    mountServiceProbes(expressApp, {
+      agentProxy: app.get(AgentProxyService),
+      saas: !!saas,
+      agentRequired: identityConfig.mode === "local" || identityConfig.workflowAccess === "restricted",
+    });
     if (identityConfig.mode === "saas" && identityConfig.modelAccess === "restricted") {
       const token = resolveAgentServiceToken(options);
       if (!token) throw new Error("Model runtime requires service credentials");

@@ -63,7 +63,7 @@ class NestAgentServer extends EventEmitter implements AgentServerLike {
     if (!this.closing) {
       this.closing = (async () => {
         await this.listening;
-        this.orbitShutdown.closeSseClients();
+        this.orbitShutdown.beforeApplicationShutdown();
         await this.app.close();
         this.emit("close");
       })();
