@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   RuntimePortError,
   type AppendMemoryMessagesCommand,
@@ -17,6 +18,7 @@ import {
 import type { MastraDBMessage } from "@mastra/core/agent";
 import type { StorageThreadType } from "@mastra/core/memory";
 import type { Memory } from "@mastra/memory";
+import { sessionMemoryStorageId } from "@orbit/service-auth/sessions";
 import {
   MastraThreadMappingRepository,
   type MastraThreadMapping,
@@ -85,7 +87,7 @@ function toMastraMessage(
     content: message.content,
   };
   return {
-    id: message.id ?? randomUUID(),
+    id: sessionMemoryStorageId("message", message.id ?? randomUUID(), command, command.threadId),
     // Mastra Memory recall 只返回对话角色；产品侧 tool/system role 由 orbit 元数据无损还原。
     role: message.role === "tool" || message.role === "system" ? "assistant" : message.role,
     createdAt: new Date(message.createdAt ?? Date.now()),
@@ -143,7 +145,7 @@ export class MastraMemoryRuntimeAdapter implements MemoryRuntimePort {
       resourceId: command.resourceId,
       threadId,
       mastraResourceId: command.resourceId,
-      mastraThreadId: threadId,
+      mastraThreadId: sessionMemoryStorageId("thread", threadId, command),
     });
     const existing = await this.memory.getThreadById({
       threadId: mapping.mastraThreadId,
@@ -237,7 +239,7 @@ export class MastraMemoryRuntimeAdapter implements MemoryRuntimePort {
     const ids = new Set(command.retainedMessageIds);
     const retained = recalled.messages.filter((message) => ids.has(message.id));
     if (retained.length !== ids.size) throw new Error("压缩引用的最近消息不属于原线程。");
-    const threadId = randomUUID();
+    const threadId = command.targetThreadId ?? randomUUID();
     const ownership = { ownerId: command.ownerId, resourceId: command.resourceId, threadId };
     try {
       // cloneThread 在当前 LibSQL :memory: 后端的事务连接上不能稳定工作。
@@ -250,19 +252,20 @@ export class MastraMemoryRuntimeAdapter implements MemoryRuntimePort {
           contextSummary: command.summary,
         },
       });
+      const destination = await this.mappings.get(ownership);
+      if (!destination) throw new Error("压缩目标 Memory 映射不存在。");
       await this.memory.saveMessages({
         messages: retained.map((message) => ({
           ...message,
-          id: randomUUID(),
-          threadId,
+          id: createHash("sha256").update(JSON.stringify([destination.mastraThreadId, message.id])).digest("hex"),
+          threadId: destination.mastraThreadId,
           resourceId: source.mastraResourceId,
         })),
       });
       return thread;
     } catch (error) {
       // 只清理本次新建线程，原线程和历史消息始终保留。
-      await this.memory.deleteThread(threadId);
-      await this.mappings.delete(ownership);
+      await this.deleteThread(ownership);
       throw error;
     }
   }

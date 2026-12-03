@@ -22,10 +22,10 @@ export class JsonFileRepository<T> {
     }
     // 持久化状态每次读取最新文件，避免另一实例写入后仍使用过期缓存。
     const raw = await readFile(this.filePath, "utf8").catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return "";
+      if (error.code === "ENOENT") return null;
       throw error;
     });
-    return raw.trim() ? JSON.parse(raw) as T : this.initialValue();
+    return raw === null ? this.initialValue() : JSON.parse(raw) as T;
   }
 
   async update(mutator: (value: T) => void): Promise<T> {

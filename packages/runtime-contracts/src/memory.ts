@@ -63,6 +63,8 @@ export type AppendMemoryMessagesCommand = GetMemoryThreadQuery & {
 export type CompactMemoryThreadCommand = GetMemoryThreadQuery & {
   summary: string;
   retainedMessageIds: string[];
+  /** 服务端恢复提交使用固定目标，防止崩溃重试产生多个摘要线程。 */
+  targetThreadId?: string;
 };
 
 /** 会话压缩的实际 Memory 变化；原线程继续保留用于追溯。 */

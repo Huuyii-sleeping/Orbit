@@ -1,9 +1,9 @@
-import { Injectable, type OnApplicationShutdown } from "@nestjs/common";
+import { Injectable, type BeforeApplicationShutdown } from "@nestjs/common";
 import type { ServerResponse } from "node:http";
 import { writeSseEvent } from "./http.js";
 
 @Injectable()
-export class OrbitShutdownService implements OnApplicationShutdown {
+export class OrbitShutdownService implements BeforeApplicationShutdown {
   private readonly sseClients = new Set<ServerResponse>();
 
   /** 登记 Orbit 产品 SSE；连接自行关闭时立即解除登记。 */
@@ -24,7 +24,7 @@ export class OrbitShutdownService implements OnApplicationShutdown {
     this.sseClients.clear();
   }
 
-  onApplicationShutdown(): void {
+  beforeApplicationShutdown(): void {
     this.closeSseClients();
   }
 }

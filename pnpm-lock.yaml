@@ -10,6 +10,9 @@ importers:
 
   apps/agent-cli:
     dependencies:
+      '@libsql/client':
+        specifier: 0.17.4
+        version: 0.17.4
       '@mastra/core':
         specifier: 1.52.1
         version: 1.52.1(express@5.1.0)(rxjs@7.8.2)(zod@3.25.76)
@@ -55,6 +58,9 @@ importers:
       ink:
         specifier: ^7.0.3
         version: 7.0.3(@types/react@19.2.0)(react@19.2.0)
+      ipaddr.js:
+        specifier: 2.2.0
+        version: 2.2.0
       openai:
         specifier: ^6.0.0
         version: 6.37.0(ws@8.21.0)(zod@3.25.76)
@@ -77,6 +83,9 @@ importers:
       '@eslint/js':
         specifier: ^9.8.0
         version: 9.39.4
+      '@types/express':
+        specifier: 5.0.6
+        version: 5.0.6
       '@types/node':
         specifier: ^24.0.0
         version: 24.12.3
@@ -128,6 +137,9 @@ importers:
       better-sqlite3:
         specifier: 12.11.1
         version: 12.11.1
+      express:
+        specifier: 5.2.1
+        version: 5.2.1
       express-openid-connect:
         specifier: 3.4.0
         version: 3.4.0(express@5.2.1)
@@ -156,6 +168,9 @@ importers:
       '@types/semver':
         specifier: 7.7.1
         version: 7.7.1
+      playwright:
+        specifier: 1.62.1
+        version: 1.62.1
       tsx:
         specifier: ^4.20.0
         version: 4.21.0
@@ -266,10 +281,20 @@ importers:
         version: 2.1.9(@types/node@24.12.3)(lightningcss@1.32.0)
 
   packages/service-auth:
+    dependencies:
+      express-rate-limit:
+        specifier: 8.6.0
+        version: 8.6.0(express@5.2.1)
     devDependencies:
+      '@types/express':
+        specifier: 5.0.6
+        version: 5.0.6
       '@types/node':
         specifier: ^24.0.0
         version: 24.12.3
+      express:
+        specifier: 5.2.1
+        version: 5.2.1
       typescript:
         specifier: ^5.9.0
         version: 5.9.3
@@ -2204,6 +2229,11 @@ packages:
   fs-constants@1.0.0:
     resolution: {integrity: sha512-y6OAwoSIf7FyjMIv94u+b5rdheZEjzR63GTyZJm5qh4Bi+2YgwLCcI/fPFZkL5PSixOt6ZNKm+w+Hfp/Bciwow==}
 
+  fsevents@2.3.2:
+    resolution: {integrity: sha512-xiqMQR4xAeHTuB9uWm+fFRcIOgKBMiOBP+eXiyT7jsgVCq1bkVygt00oASowB7EdtpOHaaPgKt812P9ab+DDKA==}
+    engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
+    os: [darwin]
+
   fsevents@2.3.3:
     resolution: {integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==}
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
@@ -2411,6 +2441,10 @@ packages:
   ipaddr.js@1.9.1:
     resolution: {integrity: sha512-0KI/607xoxSToH7GjN1FfSbLoU0+btTicjsQSWQlh/hZykN8KpmMf7uYwPW3R+akZ6R/w18ZlXSHBYXiYUPO3g==}
     engines: {node: '>= 0.10'}
+
+  ipaddr.js@2.2.0:
+    resolution: {integrity: sha512-Ag3wB2o37wslZS19hZqorUnrnzSkpOVy+IiiDEiTqNubEYpYuHWIf6K4psgN2ZWKExS4xhVCrRVfb/wfW8fWJA==}
+    engines: {node: '>= 10'}
 
   is-alphabetical@2.0.1:
     resolution: {integrity: sha512-FWyyY60MeTNyeSRpkM2Iry0G9hpr7/9kD40mD/cGQEuilcZYS4okz8SN2Q6rLCJ8gbCt6fN+rC+6tMGS99LaxQ==}
@@ -3117,6 +3151,16 @@ packages:
   pkce-challenge@5.0.1:
     resolution: {integrity: sha512-wQ0b/W4Fr01qtpHlqSqspcj3EhBvimsdh0KlHhH8HRZnMsEa0ea2fTULOXOS9ccQr3om+GcGRk4e+isrZWV8qQ==}
     engines: {node: '>=16.20.0'}
+
+  playwright-core@1.62.1:
+    resolution: {integrity: sha512-wPYSwEBJY9GHraISXqyqtx0na0LpO3XEX7jNDhntbex7tzUS7kLnZsOlFruFJB4Hi/rhDMjXGqHewDZ68nYZVw==}
+    engines: {node: '>=20'}
+    hasBin: true
+
+  playwright@1.62.1:
+    resolution: {integrity: sha512-0M+L3LAD8/nm554LOla9Ayx0j0tmFZ0FBcoQ7F1VuVHpM/XpiC8RcDzBQB8W5+hA8L22THxELzeF+2WcUzvcLg==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   possible-typed-array-names@1.1.0:
     resolution: {integrity: sha512-/+5VFTchJDoVj3bhoqi6UeymcD00DAwb1nJwamzPvHEszJ4FpF6SNNbUbOS8yI56qHzdV8eK0qEfOSiodkTdxg==}
@@ -5922,6 +5966,9 @@ snapshots:
 
   fs-constants@1.0.0: {}
 
+  fsevents@2.3.2:
+    optional: true
+
   fsevents@2.3.3:
     optional: true
 
@@ -6163,6 +6210,8 @@ snapshots:
   ip-address@10.2.0: {}
 
   ipaddr.js@1.9.1: {}
+
+  ipaddr.js@2.2.0: {}
 
   is-alphabetical@2.0.1: {}
 
@@ -7023,6 +7072,14 @@ snapshots:
       thread-stream: 3.1.0
 
   pkce-challenge@5.0.1: {}
+
+  playwright-core@1.62.1: {}
+
+  playwright@1.62.1:
+    dependencies:
+      playwright-core: 1.62.1
+    optionalDependencies:
+      fsevents: 2.3.2
 
   possible-typed-array-names@1.1.0: {}
 

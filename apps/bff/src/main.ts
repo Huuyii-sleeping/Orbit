@@ -22,6 +22,15 @@ const server = await createBffHttpServer({
   sopDataRoot,
 });
 
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.once(signal, () => {
+    server.close();
+    const deadline = setTimeout(() => server.closeAllConnections(), 3_000);
+    deadline.unref();
+    server.once("close", () => clearTimeout(deadline));
+  });
+}
+
 server.listen(port, "0.0.0.0", () => {
   process.stdout.write(`agent bff listening on http://0.0.0.0:${port}\n`);
   process.stdout.write(`agent upstream ${agentBaseUrl}\n`);

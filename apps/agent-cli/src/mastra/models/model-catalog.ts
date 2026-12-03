@@ -2,7 +2,7 @@ import { z } from "zod";
 import { getProviderConfig, PROVIDER_REGISTRY, type ProviderConfig } from "@mastra/core/llm";
 import type { ModelProviderSummary } from "@orbit/runtime-contracts";
 import { loadModelConfig } from "../../config/model-config.js";
-import { ModelConnectionStore, ModelConnectionError, parseModelConnection } from "../../services/model-connection-store.js";
+import { ModelConnectionStore, ModelConnectionError, parseModelConnection, assertLocalModelAccess } from "../../services/model-connection-store.js";
 
 /** 将模型引用映射到 Mastra 注册的供应商；仅保留 Orbit 连接、别名和能力约束。 */
 export class ModelCatalog {
@@ -11,6 +11,7 @@ export class ModelCatalog {
   private readonly connections: ModelConnectionStore;
 
   constructor(options: { env?: NodeJS.ProcessEnv; config?: unknown; connections?: ModelConnectionStore } = {}) {
+    assertLocalModelAccess();
     this.env = options.env ?? process.env;
     this.settings = loadModelConfig(this.env, options.config);
     this.connections = options.connections ?? new ModelConnectionStore();
@@ -26,6 +27,7 @@ export class ModelCatalog {
 
   /** 返回工作台可选模型，不暴露密钥和部署配置中的凭据。 */
   listConnections() {
+    assertLocalModelAccess();
     return { connections: this.connections.list(), deletedConnections: this.connections.list(true), configuredModels: Object.keys(this.settings.models), defaultModel: this.env.MODEL_ID?.trim() ?? "" };
   }
 
@@ -49,11 +51,13 @@ export class ModelCatalog {
 
   /** 连接保存后立即可用，参数校验沿用 Mastra 内置协议配置。 */
   createConnection(input: unknown) {
+    assertLocalModelAccess();
     return this.connections.create(this.validateConnection(input));
   }
 
   /** 编辑保留历史修订，未填写密钥时沿用当前密钥。 */
   updateConnection(id: string, input: unknown) {
+    assertLocalModelAccess();
     const metadata = z.object({ reference: z.string().min(1), clearApiKey: z.boolean().optional() }).passthrough().safeParse(input);
     if (!metadata.success) throw new ModelConnectionError("请检查模型配置的编辑引用。");
     const { reference, clearApiKey, ...fields } = metadata.data;
@@ -66,11 +70,13 @@ export class ModelCatalog {
 
   /** 从可选目录移除，保留已绑定 Agent 的历史引用。 */
   deleteConnection(id: string, input: unknown) {
+    assertLocalModelAccess();
     this.connections.setDeleted(id, this.lifecycleReference(input), true);
   }
 
   /** 恢复目录可见性，不更改模型参数或版本引用。 */
   restoreConnection(id: string, input: unknown) {
+    assertLocalModelAccess();
     this.connections.setDeleted(id, this.lifecycleReference(input), false);
   }
 
@@ -123,6 +129,8 @@ export class ModelCatalog {
   }
 
   resolve(reference: string, requirements: { tools?: boolean; temperature?: boolean } = {}) {
+    // 已在进程启动时创建的目录也需逐次检查，不能让租户借用服务环境变量。
+    assertLocalModelAccess();
     const value = reference.trim();
     if (value === "unset-model") throw new ModelConnectionError("请选择模型连接，或配置系统默认 MODEL_ID。");
     if (!value) throw new Error("模型 ID 不能为空。");

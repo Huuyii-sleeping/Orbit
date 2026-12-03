@@ -11,6 +11,8 @@ export type WorkflowVersionResolver = {
 export type AgentVersionSkillBinding = {
   skillId: string;
   version: string;
+  /** SaaS 说明型技能固定内容；本机历史绑定可缺省。 */
+  packageSha256?: string;
   sourceType: "builtin" | "remote" | "custom";
   registrySource: "official" | "verified" | "community" | "private" | "local";
 };

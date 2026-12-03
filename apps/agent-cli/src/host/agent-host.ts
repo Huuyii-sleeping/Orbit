@@ -4,6 +4,7 @@ import type { AgentRuntimeContext } from "../service-api/sessions.js";
 import { nowMs } from "../service-api/sessions.js";
 import { sortSessionsByCreatedAt } from "../service-api/sessions.js";
 import { summarizeSession } from "../service-api/sessions.js";
+import { assertLocalSessionAccess } from "../service-api/sessions.js";
 import { SessionStore } from "../service-api/session-store.js";
 import type { AgentHostEvent } from "./events.js";
 import type { AgentHostEventSubscriber } from "./events.js";
@@ -43,10 +44,12 @@ export class AgentHost {
   }
 
   listSessions(): AgentSessionRecord[] {
+    assertLocalSessionAccess();
     return sortSessionsByCreatedAt(this.sessions.values());
   }
 
   getSession(sessionId: string): AgentSessionRecord | null {
+    assertLocalSessionAccess();
     return this.sessions.get(sessionId) ?? null;
   }
 
@@ -88,6 +91,7 @@ export class AgentHost {
   }
 
   createSessionSync(agent: AgentRuntimeContext | null = null): AgentSessionRecord {
+    assertLocalSessionAccess();
     const session = createAgentSessionRecord(undefined, undefined, agent);
     this.sessions.set(session.id, session);
     this.emitEvent("session.created", { session: summarizeSession(session) });
@@ -99,6 +103,7 @@ export class AgentHost {
     sessionId: string,
     agent: AgentRuntimeContext | null = null,
   ): AgentSessionRecord {
+    assertLocalSessionAccess();
     if (this.sessions.has(sessionId)) {
       throw new Error(`session already exists: ${sessionId}`);
     }
@@ -115,6 +120,7 @@ export class AgentHost {
   }
 
   async persistSession(session: AgentSessionRecord): Promise<void> {
+    assertLocalSessionAccess();
     this.sessions.set(session.id, session);
     // busy 是进程内锁；持久化快照不能让会话在重启后永久占用。
     await this.sessionStore.save({ ...session, busy: false });
@@ -122,6 +128,7 @@ export class AgentHost {
 
   /** 删除 Memory thread 对应的 session 及持久化记录。 */
   async deleteSession(sessionId: string): Promise<boolean> {
+    assertLocalSessionAccess();
     const existed = this.sessions.delete(sessionId);
     const persisted = await this.sessionStore.delete(sessionId);
     return existed || persisted;

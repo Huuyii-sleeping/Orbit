@@ -14,7 +14,7 @@
 | `apps/skill-registry` | 独立技能仓库，管理技能包、版本和下载 |
 | `packages/workflow-core` | 工作流模型、节点注册、校验和编译 |
 | `packages/runtime-contracts` | Agent、Workflow、Tool、Memory 运行接口 |
-| `packages/service-auth` | BFF 与 Agent 服务之间的受信令牌和同源地址校验 |
+| `packages/service-auth` | BFF 与 Agent 服务之间的受信令牌、租户上下文和同源地址校验 |
 | `skills` / `registries` | 产品内置技能与仓库种子数据 |
 | `examples/python` / `examples/typescript` | 独立教学示例，不参与生产构建 |
 | `docs/architecture.md` | 当前目录职责与依赖边界 |
@@ -27,7 +27,15 @@ Web → BFF → Agent Service → Runtime Ports → Mastra → 模型 / 工具 /
 
 Web 只访问 BFF 的 `/api/*`。产品层使用共享契约，Mastra 的内部类型和执行状态留在运行时适配层。生产运行时锁定为 `@mastra/core@1.52.1`。
 
-对外 SaaS 的认证、租户隔离现状和部署要求见 [SaaS 身份说明](docs/saas-identity.md)。当前 SaaS 模式仅开放已隔离的身份和个人配置接口，其余业务接口会拒绝访问。
+对外 SaaS 的认证、租户隔离现状和部署要求见 [SaaS 身份说明](docs/saas-identity.md)。默认仅开放身份和个人配置接口；SaaS `/studio` 已支持登录、组织选择和受限审批工作流，预发布联调可显式启用 [受限 Workflow 入口](docs/workflow-authenticated-entrypoint.md)，生产 IdP 与部署验收仍待完成。
+
+M2 已接通组织模型管理、固定引用、OpenBao 独立凭据、无工具 LLM 执行、SSRF 出口和调用额度，详见 [组织模型连接说明](docs/organization-model-connections.md)。两端模型开关默认关闭，目标部署验收后再显式启用。
+
+M3 的私有/显式组织共享聊天、历史、摘要、SSE 和删除保留期见 [组织会话与 Memory](docs/organization-sessions-and-memory.md)。服务端提供独立 API，两端聊天开关默认关闭，不扩大本机工作台入口。
+
+M4 本轮限定组织说明型技能：安全上传、独立公共/私有目录、固定发布与聊天绑定；文件、代码和网络执行继续关闭，详见 [说明型技能](docs/organization-instruction-skills.md)。
+
+服务端后续开发按 [Server 开发路线与进度](docs/server-development-roadmap.md) 推进，文档包含当前状态、阶段任务、验收条件和代码入口，可在侧边栏打开并随开发更新。
 
 服务端按进程内模块组织，现有部署和端口保持不变：
 
@@ -94,6 +102,7 @@ pnpm dev:web
 | `AGENT_HTTP_PORT` | `3181` |
 | `AGENT_HTTP_HOST` | 默认 `127.0.0.1`；对外监听必须配置服务令牌 |
 | `AGENT_SERVICE_TOKEN` | BFF 与 Agent 服务共用的内部 Bearer 令牌；生产必填，不传给浏览器 |
+| `AGENT_MODE` | 开发默认 `local`，生产强制 `saas`；SaaS 请求需携带 BFF 生成的可信租户身份 |
 | `BFF_PORT` | `3182` |
 | `AGENT_SERVICE_BASE_URL` | `http://127.0.0.1:3181` |
 | `SKILL_REGISTRY_PORT` | `3190` |
@@ -110,6 +119,8 @@ Mastra 的 Memory 和 snapshot 使用 LibSQL，数据位于 `<cwd>/.runtime/mast
 模型、安全、保留期和隐私选项见 `apps/agent-cli/src/config/runtime-config.ts`。运行数据、`.env` 和凭据不提交到 Git。
 
 ## 多模型接入
+
+本节描述本地工作台与 CLI 配置；共享 SaaS 使用上文的组织连接、OpenBao 和独立执行策略，不读取本机连接或环境模型 Key。
 
 Agent 详情分为「配置」「试跑」「版本」三个页签；切换页签保留未保存的草稿和测试输入。配置按基本信息、职责、模型、能力和高级配置分区，场景、颜色和标签收在展示设置中。
 

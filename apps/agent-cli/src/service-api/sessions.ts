@@ -1,6 +1,12 @@
 import type { AgentInputMessage } from "@orbit/runtime-contracts";
 import { randomUUID } from "node:crypto";
 import type { RuntimeBinding } from "@orbit/runtime-contracts";
+import { currentServiceTenant } from "@orbit/service-auth";
+
+/** 旧宿主只承载本机会话；租户不能因已知 ID 或直接调用内部服务而绕过新会话授权。 */
+export function assertLocalSessionAccess(): void {
+  if (currentServiceTenant()) throw Object.assign(new Error("Local sessions are unavailable in tenant context"), { code: "SESSION_SCOPE_REQUIRED", statusCode: 403 });
+}
 
 export type AgentSkillBinding = {
   skillId: string;
