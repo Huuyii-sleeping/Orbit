@@ -20,7 +20,7 @@ import { ModelsModule } from "./models/models.module.js";
 export type AgentAppModuleOptions = {
   service: AgentService;
   mastra: Mastra;
-  cleanupMastra: () => Promise<void>;
+  cleanupMastra: (signal?: string) => Promise<void>;
 };
 
 @Module({})

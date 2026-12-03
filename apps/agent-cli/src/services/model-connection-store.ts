@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { join } from "node:path";
 import { z } from "zod";
 import type { ModelConnectionSummary } from "@orbit/runtime-contracts";
+import { currentServiceTenant } from "@orbit/service-auth";
 
 const connectionSchema = z
   .object({
@@ -28,7 +29,17 @@ const connectionSchema = z
   .strict();
 
 /** 连接配置错误只报告字段，不回显密钥或请求体。 */
-export class ModelConnectionError extends Error {}
+export class ModelConnectionError extends Error {
+  constructor(message: string, readonly code = "MODEL_CONNECTION_INVALID", readonly statusCode = 400) { super(message); }
+}
+
+/** 本机目录不具备租户归属，禁止租户链路读取配置、解密凭据或写入全局文件。 */
+export function assertLocalModelAccess(): void {
+  if (currentServiceTenant()) throw new ModelConnectionError(
+    "租户模型连接尚未配置，不能使用本机模型目录或服务环境凭据。",
+    "MODEL_CONNECTION_SCOPE_REQUIRED", 403,
+  );
+}
 
 /** 校验工作台连接输入，阻止无效地址和凭据进入持久化文件。 */
 export function parseModelConnection(input: unknown) {
@@ -55,6 +66,7 @@ export class ModelConnectionStore {
   constructor(private readonly root = join(process.cwd(), ".runtime", "model-connections")) {}
 
   private read(): StoredConnection[] {
+    assertLocalModelAccess();
     const file = join(this.root, "connections.json");
     if (!existsSync(file)) return [];
     let data: unknown;
@@ -139,6 +151,7 @@ export class ModelConnectionStore {
   }
 
   private save(input: unknown, id: string, reference = `connection:${id}`): ModelConnectionSummary {
+    assertLocalModelAccess();
     const { apiKey, ...config } = parseModelConnection(input);
     const summary = {
       ...config,

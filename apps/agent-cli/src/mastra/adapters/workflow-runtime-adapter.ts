@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { currentServiceTenant, matchesServiceTenant, serviceTenantOwner } from "@orbit/service-auth";
 import {
   RuntimePortError,
   type CancelWorkflowRunCommand,
@@ -9,6 +11,13 @@ import {
   type WorkflowRuntimePort,
 } from "@orbit/runtime-contracts";
 import {
+  assertWorkflowDefinitionBudget,
+  assertWorkflowOutputBudget,
+  isWorkflowOutputLimitError,
+  WORKFLOW_OUTPUT_LIMITS,
+  assertWorkflowInputBudget,
+  assertWorkflowJsonBudget,
+  WORKFLOW_PAYLOAD_LIMITS,
   DEFAULT_WORKFLOW_STAGE_E_CAPABILITIES,
   isTerminalWorkflowRunStatus,
   isWorkflowVersion,
@@ -24,6 +33,7 @@ import {
   type WorkflowRuntimeEvent,
   type WorkflowStageECapabilityRegistry,
   type WorkflowWaitingMetadata,
+  isTerminalWorkflowNodeStatus,
 } from "@orbit/workflow-core";
 import { getWorkflowSuspendedSteps, type AnyWorkflow } from "@mastra/core/workflows";
 import { assertWorkflowValueType } from "../../workflows/context.js";
@@ -47,10 +57,13 @@ import {
   type NativeWorkflowResult,
 } from "./workflow-result-mapper.js";
 import { MastraWorkflowEventMapper } from "./workflow-event-mapper.js";
+import { assertTenantWorkflowIsolated } from "../workflows/tenant-execution-policy.js";
+import { workflowOutputFailure } from "./workflow-output-failure.js";
 
 type NativeRun = Awaited<ReturnType<AnyWorkflow["createRun"]>>;
 
 type AdapterOptions = {
+  tenantModelsEnabled?: boolean;
   compiler: MastraWorkflowCompilerAdapter;
   root?: string;
   persistenceEnabled?: boolean;
@@ -118,10 +131,14 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
   private readonly journal: OrbitRuntimeEventJournal;
   private readonly runs: MastraWorkflowRunRepository;
   private readonly stageECapabilities: WorkflowStageECapabilityRegistry;
+  private readonly tenantModelsEnabled: boolean;
   private readonly active = new Map<string, ActiveWorkflowRun>();
   private readonly controlQueues = new Map<string, Promise<void>>();
+  private readonly starting = new Set<Promise<WorkflowRunSnapshot>>();
+  private draining = false;
 
   constructor(options: AdapterOptions) {
+    this.tenantModelsEnabled = options.tenantModelsEnabled === true;
     this.compiler = options.compiler;
     this.productRunId = options.productRunId ?? randomUUID;
     this.nativeRunId = options.nativeRunId ?? randomUUID;
@@ -148,15 +165,87 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
     });
   }
 
+  /** SaaS 单进程独占目录。启动接收请求前收敛上个进程留下的运行。 */
+  async recoverInterruptedRuns(): Promise<void> {
+    for (const record of await this.runs.listInterruptedCandidates()) {
+      const projected = await this.projectSnapshot(record.snapshot);
+      if (isTerminalWorkflowRunStatus(projected.status)) {
+        await this.finishRecord(record, projected);
+        continue;
+      }
+      const mapping = await this.runMappings.get("workflow", projected.id);
+      if (mapping?.mastraRunId === record.nativeRunId) {
+        const compiled = this.compiler.compile(record.ir, { targetNodeId: record.targetNodeId });
+        const state = await compiled.workflow.getWorkflowRunById(record.nativeRunId, { withNestedWorkflows: true });
+        const suspended = state && getWorkflowSuspendedSteps(state)[0];
+        const waiting = waitingMetadataFromPayload(suspended ? suspended.suspendPayload : undefined);
+        const nodeId = suspended && suspended.path.at(-1);
+        if (state?.status === "suspended" && waiting && nodeId && record.ir.nodes.some((node) => node.id === nodeId)) {
+          await this.finishSnapshot(record, { ...projected, status: "waiting",
+            waiting: { nodeId, reason: "Human approval pending", waiting } }, this.eventMapper(record));
+          continue;
+        }
+      }
+      const now = Date.now();
+      const error = { code: "WORKFLOW_RUN_INTERRUPTED", message: "Agent 在运行结束前退出，执行已中断。" };
+      await this.finishSnapshot(record, {
+        ...projected,
+        status: "failed",
+        error,
+        waiting: undefined,
+        finishedAt: now,
+        nodeRuns: Object.fromEntries(Object.entries(projected.nodeRuns).map(([id, node]) => [
+          id, isTerminalWorkflowNodeStatus(node.status) ? node : {
+            ...node, status: node.status === "pending" ? "skipped" : "failed", finishedAt: now,
+          },
+        ])),
+      }, this.eventMapper(record));
+    }
+  }
+
   async start(command: StartWorkflowRunCommand): Promise<WorkflowRunSnapshot> {
+    this.assertAcceptingCommands();
+    const started = this.startRun(command);
+    this.starting.add(started);
+    try { return await started; }
+    finally { this.starting.delete(started); }
+  }
+
+  /** 停机先停止接受工作流命令，留出短暂时间持久化已接受的执行。 */
+  async beforeApplicationShutdown(): Promise<void> {
+    this.draining = true;
+    const timeout = new AbortController();
+    const settled = async () => {
+      await Promise.allSettled([...this.starting, ...this.controlQueues.values()]);
+      await Promise.allSettled([...this.active.values()].map(({ completion }) => completion));
+    };
+    try { await Promise.race([settled(), delay(3_000, undefined, { signal: timeout.signal })]); }
+    finally { timeout.abort(); }
+  }
+
+  private assertAcceptingCommands(): void {
+    if (this.draining) throw new RuntimePortError("RUNTIME_DRAINING", "Agent 正在停机，请稍后重试。");
+  }
+
+  private async startRun(command: StartWorkflowRunCommand): Promise<WorkflowRunSnapshot> {
+    assertWorkflowJsonBudget(command, WORKFLOW_PAYLOAD_LIMITS.commandBytes);
+    assertWorkflowInputBudget(command.inputs);
+    assertWorkflowInputBudget(command.nodeInputs);
+    const tenant = currentServiceTenant();
+    if (tenant) {
+      // 身份只来自已验证的服务上下文，覆盖调用方提交的执行归属。
+      command = { ...command, requestContext: {
+        ...command.requestContext, ownerId: serviceTenantOwner(tenant), tenantId: tenant.tenantId,
+      } };
+    }
     this.assertMode(command);
     this.assertStageECapabilities(command);
     const ir = this.compileCommand(command);
+    if (tenant) assertTenantWorkflowIsolated(ir, this.tenantModelsEnabled);
     this.assertCommand(command, ir);
     const productRunId = command.runId ?? this.productRunId();
     const nativeRunId = this.nativeRunId();
     const compiled = this.compiler.compile(ir, { targetNodeId: command.targetNodeId });
-    const native = await compiled.workflow.createRun({ runId: nativeRunId });
     const now = Date.now();
     const snapshot = this.initialSnapshot(productRunId, nativeRunId, command, ir, now);
     const record: StoredMastraWorkflowRun = {
@@ -168,15 +257,24 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
       targetNodeId: command.targetNodeId,
       nodeInputs: command.nodeInputs,
       ownerId: typeof command.requestContext?.ownerId === "string" ? command.requestContext.ownerId : undefined,
+      ...(tenant ? { tenant: { ...tenant } } : {}),
     };
-    await this.runMappings.bind({
-      domain: "workflow",
-      productRunId,
-      mastraRunId: nativeRunId,
-      adapterVersion: MASTRA_WORKFLOW_ADAPTER_VERSION,
-    });
+    // 原子预留容量后才创建原生运行和映射；配额拒绝不能留下运行产物。
     await this.runs.create(record);
-    await this.journal.appendWorkflow(productRunId, { type: "run.status", status: "running" });
+    let native: NativeRun;
+    let bound = false;
+    try {
+      native = await compiled.workflow.createRun({ runId: nativeRunId });
+      await this.runMappings.bind({
+        domain: "workflow", productRunId, mastraRunId: nativeRunId, adapterVersion: MASTRA_WORKFLOW_ADAPTER_VERSION,
+      });
+      bound = true;
+      await this.journal.appendWorkflow(productRunId, { type: "run.status", status: "running" });
+    } catch (error) {
+      if (bound) await this.runMappings.remove("workflow", productRunId);
+      await this.runs.discardUnstarted(productRunId, nativeRunId);
+      throw error;
+    }
     const completion = this.executeStart(record, native, {
       ...safeWorkflowRequestContext(command.requestContext),
       ...(record.agentDependencies?.length ? { __workflowAgentVersions: record.agentDependencies } : {}),
@@ -189,11 +287,13 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
   async get(runId: string): Promise<WorkflowRunSnapshot | null> {
     await this.cleanupExpiredTechnicalState();
     const record = await this.runs.get(runId);
-    if (!record) return null;
+    if (!record || !matchesServiceTenant(record.tenant)) return null;
+    // 关闭执行开关后仍允许读取本组织历史；不因此恢复任何执行能力。
+    if (record.tenant) assertTenantWorkflowIsolated(record.ir, true);
     const snapshot = await this.enrichWaitingSnapshot(record, record.snapshot);
     if (snapshot !== record.snapshot) await this.runs.update({ ...record, snapshot });
     if (
-      snapshot.status === "waiting"
+      !this.draining && snapshot.status === "waiting"
       && snapshot.waiting?.waiting?.kind === "approval"
       && snapshot.waiting.waiting.deadline <= Date.now()
     ) {
@@ -204,7 +304,11 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
 
   async cancel(command: CancelWorkflowRunCommand): Promise<WorkflowRunSnapshot> {
     const setup = await this.withRunControl(command.runId, async () => {
+      this.assertAcceptingCommands();
       const record = await this.requireRecord(command.runId);
+      if (record.snapshot.status === "cancelled" && record.tenant) {
+        return { completion: this.projectSnapshot(record.snapshot) };
+      }
       if (isTerminalWorkflowRunStatus(record.snapshot.status)) {
         throw new RuntimePortError("RUNTIME_TERMINAL_CONFLICT", `Workflow run ${command.runId} 已处于终态。`);
       }
@@ -214,24 +318,24 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
         await active.native.cancel();
         return { completion: active.completion };
       }
-      const native = await this.restoreNativeRun(record);
+      const native = await this.restoreNativeRun(record, true);
       await native.cancel();
       const cancelled = cancelledWorkflowSnapshot(record.snapshot);
-      await this.finishRecord(record, cancelled);
-      await this.emitSnapshotDelta(record.snapshot, cancelled);
-      const projected = await this.projectSnapshot(cancelled);
-      await this.finishRecord(record, projected);
+      const projected = await this.finishSnapshot(record, cancelled, this.eventMapper(record));
       return { completion: Promise.resolve(projected) };
     });
     return setup.completion;
   }
 
   events(query: WorkflowRuntimeEventQuery): AsyncIterable<WorkflowRuntimeEvent> {
-    return this.observeAfterMaintenance(query.runId, query.sinceId ?? 0);
+    return this.observeAfterMaintenance(query.runId, query.sinceId ?? 0, query.signal);
   }
 
   async resume(command: ResumeWorkflowRunCommand): Promise<WorkflowRunSnapshot> {
+    assertWorkflowJsonBudget(command, WORKFLOW_PAYLOAD_LIMITS.commandBytes);
+    assertWorkflowInputBudget(command.resumeData);
     const setup = await this.withRunControl(command.runId, async () => {
+      this.assertAcceptingCommands();
       const record = await this.requireRecord(command.runId);
       const decision = this.interruptDecision(command);
       const active = this.active.get(command.runId);
@@ -274,6 +378,7 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
         ...claimedRecord,
         snapshot: { ...claimedRecord.snapshot, status: "running", finishedAt: undefined },
       };
+      await this.runs.update(runningRecord);
       await this.journal.appendWorkflow(command.runId, { type: "run.status", status: "running" });
       const effectiveCommand: ResumeWorkflowRunCommand = {
         ...command,
@@ -330,7 +435,7 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
         failure = observerError;
       }
       const cancelled = this.active.get(record.snapshot.id)?.cancelRequested === true;
-      return this.finishNativeResult(record, {
+      return await this.finishNativeResult(record, {
         status: cancelled ? "canceled" : "failed",
         error: failure,
       }, cancelled, mapper);
@@ -357,7 +462,8 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
         },
       });
       await observer.close();
-      return this.finishNativeResult(
+      // 终态快照和事件持久化完成前保留 active，让同一审批决定的重试共享 completion。
+      return await this.finishNativeResult(
         record,
         result as NativeWorkflowResult,
         this.active.get(command.runId)?.cancelRequested === true,
@@ -371,7 +477,7 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
         failure = observerError;
       }
       const cancelled = this.active.get(command.runId)?.cancelRequested === true;
-      return this.finishNativeResult(record, {
+      return await this.finishNativeResult(record, {
         status: cancelled ? "canceled" : "failed",
         error: failure,
       }, cancelled, mapper);
@@ -386,14 +492,48 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
     cancelled: boolean,
     mapper: MastraWorkflowEventMapper,
   ): Promise<WorkflowRunSnapshot> {
-    const previous = await this.projectSnapshot(record.snapshot);
-    const mapped = mapMastraWorkflowResult({ ...record, snapshot: previous }, result, cancelled);
-    const snapshot = await this.enrichWaitingSnapshot(record, mapped);
-    await this.finishRecord(record, snapshot);
-    await this.emitSnapshotDelta(previous, snapshot, mapper);
-    const projected = await this.projectSnapshot(snapshot);
-    await this.finishRecord(record, projected);
-    return projected;
+    try {
+      if (isWorkflowOutputLimitError(result.error)) throw result.error;
+      const previous = await this.projectSnapshot(record.snapshot);
+      const mapped = mapMastraWorkflowResult({ ...record, snapshot: previous }, result, cancelled);
+      if (isWorkflowOutputLimitError(mapped.error)) throw mapped.error;
+      const snapshot = await this.enrichWaitingSnapshot(record, mapped);
+      return await this.finishSnapshot(record, snapshot, mapper, previous);
+    } catch (error) {
+      if (!isWorkflowOutputLimitError(error)) throw error;
+      return this.failOutputRun(record);
+    }
+  }
+
+  private async finishSnapshot(record: StoredMastraWorkflowRun, snapshot: WorkflowRunSnapshot, mapper: MastraWorkflowEventMapper, previous = record.snapshot): Promise<WorkflowRunSnapshot> {
+    try {
+      assertWorkflowOutputBudget(snapshot, WORKFLOW_OUTPUT_LIMITS.snapshotBytes);
+      // waiting 可恢复状态先持久化；订阅者收到 waiting 后立即审批时必须读到同一状态。
+      if (!isTerminalWorkflowRunStatus(snapshot.status)) await this.finishRecord(record, snapshot);
+      // 先模拟所有待写事件的最终投影，资源失败时不向订阅者提前发送成功终态。
+      const events = mapper.mapSnapshotDelta(previous, snapshot);
+      const history = await this.journal.listWorkflow(snapshot.id);
+      const lastId = history.at(-1)?.id ?? 0;
+      const candidate = projectWorkflowRuntimeEvents(snapshot, [...history, ...events.map((event, index) => ({
+        ...event, id: lastId + index + 1, runId: snapshot.id, at: Date.now(),
+      }))]);
+      assertWorkflowOutputBudget(candidate, WORKFLOW_OUTPUT_LIMITS.snapshotBytes);
+      assertWorkflowOutputBudget({ ...record, snapshot: candidate }, WORKFLOW_OUTPUT_LIMITS.recordBytes);
+      for (const event of events) await this.journal.appendWorkflow(snapshot.id, event);
+      const projected = await this.projectSnapshot(snapshot);
+      await this.finishRecord(record, projected);
+      return projected;
+    } catch (error) {
+      if (!isWorkflowOutputLimitError(error)) throw error;
+      return this.failOutputRun(record);
+    }
+  }
+
+  private async failOutputRun(record: StoredMastraWorkflowRun): Promise<WorkflowRunSnapshot> {
+    const failed = workflowOutputFailure(record.snapshot);
+    await this.finishRecord(record, failed);
+    await this.journal.appendWorkflow(failed.id, { type: "run.status", status: "failed", error: failed.error });
+    return failed;
   }
 
   private async finishRecord(record: StoredMastraWorkflowRun, snapshot: WorkflowRunSnapshot): Promise<void> {
@@ -401,21 +541,15 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
   }
 
   private async projectSnapshot(snapshot: WorkflowRunSnapshot): Promise<WorkflowRunSnapshot> {
-    return projectWorkflowRuntimeEvents(snapshot, await this.journal.listWorkflow(snapshot.id));
-  }
-
-  private async emitSnapshotDelta(
-    previous: WorkflowRunSnapshot,
-    next: WorkflowRunSnapshot,
-    mapper = new MastraWorkflowEventMapper({ nativeRunId: "snapshot-only" }),
-  ): Promise<void> {
-    for (const event of mapper.mapSnapshotDelta(previous, next)) {
-      await this.journal.appendWorkflow(next.id, event);
-    }
+    if (snapshot.status === "failed" && isWorkflowOutputLimitError(snapshot.error)) return snapshot;
+    const projected = projectWorkflowRuntimeEvents(snapshot, await this.journal.listWorkflow(snapshot.id));
+    assertWorkflowOutputBudget(projected, WORKFLOW_OUTPUT_LIMITS.snapshotBytes);
+    return projected;
   }
 
   private eventMapper(record: StoredMastraWorkflowRun): MastraWorkflowEventMapper {
     return new MastraWorkflowEventMapper({
+      deferTerminalStatus: true,
       nativeRunId: record.nativeRunId,
       ir: record.ir,
       initialEvents: [{ type: "run.status", status: "running" }],
@@ -429,9 +563,21 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
   ): Promise<NativeEventObserver> {
     let pending = Promise.resolve();
     let closed = false;
+    let failure: unknown;
     const unsubscribe = await native.watchAsync((chunk) => {
+      if (failure || closed) return;
       pending = pending.then(async () => {
-        for (const event of mapper.mapChunk(chunk)) await this.journal.appendWorkflow(runId, event);
+        if (failure) return;
+        for (const event of mapper.mapChunk(chunk)) {
+          // 原生完成只表示框架结束；产品终态必须等待输出/快照预算检查。
+          if (event.type === "run.status" && isTerminalWorkflowRunStatus(event.status)) continue;
+          await this.journal.appendWorkflow(runId, event);
+        }
+      }).catch(async (error) => {
+        failure = error;
+        if (isWorkflowOutputLimitError(error)) {
+          try { await native.cancel(); } catch { /* 保留触发取消的资源错误，close 会将它上报。 */ }
+        }
       });
     });
     return {
@@ -441,6 +587,7 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
           unsubscribe();
         }
         await pending;
+        if (failure) throw failure;
       },
     };
   }
@@ -486,6 +633,7 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
 
   private assertStageECapabilities(command: StartWorkflowRunCommand): void {
     const definitions = [command.workflow, ...(command.workflowDependencies ?? [])];
+    for (const definition of definitions) assertWorkflowDefinitionBudget(definition);
     const required = new Set([
       ...requiredWorkflowStageECapabilities(definitions.flatMap((definition) => definition.nodes)),
       ...(command.requiredRuntimeCapabilities ?? []),
@@ -577,11 +725,12 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
 
   private async requireRecord(runId: string): Promise<StoredMastraWorkflowRun> {
     const record = await this.runs.get(runId);
-    if (!record) throw new RuntimePortError("RUNTIME_NOT_FOUND", `Workflow run ${runId} 不存在。`);
+    if (!record || !matchesServiceTenant(record.tenant)) throw new RuntimePortError("RUNTIME_NOT_FOUND", `Workflow run ${runId} 不存在。`);
     return record;
   }
 
-  private async restoreNativeRun(record: StoredMastraWorkflowRun): Promise<NativeRun> {
+  private async restoreNativeRun(record: StoredMastraWorkflowRun, cancelling = false): Promise<NativeRun> {
+    if (record.tenant) assertTenantWorkflowIsolated(record.ir, cancelling || this.tenantModelsEnabled);
     const compiled = this.compiler.compile(record.ir, { targetNodeId: record.targetNodeId });
     return compiled.workflow.createRun({ runId: record.nativeRunId });
   }
@@ -740,6 +889,7 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
   ): Promise<WorkflowRunSnapshot> {
     const setup = await this.withRunControl(snapshot.id, async () => {
       const active = this.active.get(snapshot.id);
+      if (this.draining) return { completion: this.projectSnapshot(snapshot) };
       if (active) return { completion: active.completion };
       const latestRecord = await this.requireRecord(snapshot.id);
       const latestSnapshot = await this.enrichWaitingSnapshot(latestRecord, latestRecord.snapshot);
@@ -838,18 +988,23 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
     }
   }
 
-  private async *observe(runId: string, sinceId: number): AsyncIterable<WorkflowRuntimeEvent> {
+  private async *observe(runId: string, sinceId: number, signal?: AbortSignal): AsyncIterable<WorkflowRuntimeEvent> {
     await this.requireRecord(runId);
+    if (signal?.aborted) return;
     const queue = new AsyncEventQueue<WorkflowRuntimeEvent>();
+    const close = () => queue.close();
+    signal?.addEventListener("abort", close, { once: true });
     const unsubscribe = this.journal.subscribeWorkflow(runId, (event) => queue.push(event));
     let lastId = sinceId;
     try {
       for (const event of await this.journal.listWorkflow(runId, sinceId)) {
+        if (signal?.aborted) return;
         lastId = Math.max(lastId, event.id);
         yield event;
         if (event.type === "run.status" && isTerminalWorkflowRunStatus(event.status)) return;
       }
       for await (const event of queue) {
+        if (signal?.aborted) return;
         if (event.id <= lastId) continue;
         lastId = event.id;
         yield event;
@@ -857,11 +1012,13 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
       }
     } finally {
       unsubscribe();
+      signal?.removeEventListener("abort", close);
+      queue.close();
     }
   }
 
-  private async *observeAfterMaintenance(runId: string, sinceId: number): AsyncIterable<WorkflowRuntimeEvent> {
+  private async *observeAfterMaintenance(runId: string, sinceId: number, signal?: AbortSignal): AsyncIterable<WorkflowRuntimeEvent> {
     await this.get(runId);
-    yield* this.observe(runId, sinceId);
+    yield* this.observe(runId, sinceId, signal);
   }
 }

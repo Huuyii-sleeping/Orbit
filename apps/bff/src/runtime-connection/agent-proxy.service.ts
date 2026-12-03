@@ -1,11 +1,12 @@
 import { writeStreamChunk } from "../stream-utils.js";
 import { Injectable } from "@nestjs/common";
-import { resolveAgentServiceToken, resolveServiceEndpoint, type AgentServiceAuthOptions } from "@orbit/service-auth";
+import { resolveAgentServiceToken, resolveServiceEndpoint, currentServiceTenant, encodeServiceTenant,
+  SERVICE_TENANT_HEADER, type AgentServiceAuthOptions } from "@orbit/service-auth";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { errorPayload, applyCommonHeaders, writeJson, type JsonObject } from "../http/http-utils.js";
 
 export type ProxyResult =
-  | { ok: true; status: number; body: unknown }
+  | { ok: true; status: number; body: unknown; retryAfterSeconds?: number }
   | { ok: false; status: number; body: JsonObject };
 
 /** BFF 到受信 Agent 上游的连接、认证与超时配置。 */
@@ -45,28 +46,34 @@ export class AgentProxyService {
     pathname: string;
     search?: string;
     body?: unknown;
+    signal?: AbortSignal;
   }): Promise<ProxyResult> {
     const controller = new AbortController();
+    const signal = input.signal ? AbortSignal.any([input.signal, controller.signal]) : controller.signal;
     const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
     try {
       const response = await this.fetchImpl(upstreamUrl(this.agentBaseUrl, input.pathname, input.search ?? ""), {
-        signal: controller.signal,
+        signal,
         method: input.method,
         redirect: "error",
         headers: {
           ...(input.body === undefined ? {} : { "Content-Type": "application/json" }),
-          ...(this.agentServiceToken ? { Authorization: `Bearer ${this.agentServiceToken}` } : {}),
+          ...this.serviceHeaders(),
         },
         body: input.body === undefined ? undefined : JSON.stringify(input.body),
       });
       const raw = await response.text();
       const body = raw.trim() ? (JSON.parse(raw) as unknown) : {};
-      return { ok: true, status: response.status, body };
+      const retryAfter = Number(response.headers.get("retry-after"));
+      return { ok: true, status: response.status, body,
+        ...((response.status === 429 || response.status === 503) && Number.isSafeInteger(retryAfter) && retryAfter > 0
+          ? { retryAfterSeconds: Math.min(retryAfter, 3_600) } : {}),
+      };
     } catch (error) {
       return {
         ok: false,
-        status: controller.signal.aborted ? 504 : 502,
-        body: controller.signal.aborted
+        status: signal.aborted ? 504 : 502,
+        body: signal.aborted
           ? errorPayload("AGENT_UPSTREAM_TIMEOUT", "Agent request exceeded the time limit")
           : errorPayload("AGENT_UPSTREAM_UNAVAILABLE", error instanceof Error ? error.message : String(error)),
       };
@@ -151,8 +158,8 @@ export class AgentProxyService {
   }
 
   /** 查询 Agent runtime 工作流快照。 */
-  async workflowRun(runId: string): Promise<ProxyResult> {
-    return this.proxyJson({ method: "GET", pathname: `/workflow-runs/${encodeURIComponent(runId)}` });
+  async workflowRun(runId: string, signal?: AbortSignal): Promise<ProxyResult> {
+    return this.proxyJson({ method: "GET", pathname: `/workflow-runs/${encodeURIComponent(runId)}`, signal });
   }
 
   /** 向 Agent runtime 传播取消请求。 */
@@ -173,6 +180,13 @@ export class AgentProxyService {
       method: "GET",
       headers,
       signal,
+    });
+  }
+
+  /** 组织聊天 SSE 与启动请求分离，断开仅取消订阅。 */
+  organizationChatStream(sessionId: string, runId: string, cursor: string, signal: AbortSignal) {
+    return this.fetchStream(upstreamUrl(this.agentBaseUrl, `/organization-chat/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/events`, `?cursor=${cursor}&stream=true`), {
+      method: "GET", headers: { Accept: "text/event-stream" }, signal,
     });
   }
 
@@ -257,9 +271,18 @@ export class AgentProxyService {
     const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
     try {
       const headers = new Headers(init.headers);
-      if (this.agentServiceToken) headers.set("Authorization", `Bearer ${this.agentServiceToken}`);
+      for (const [name, value] of Object.entries(this.serviceHeaders())) headers.set(name, value);
       return await this.fetchImpl(url, { ...init, headers, redirect: "error", signal: init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal });
     } finally { clearTimeout(timer); }
+  }
+
+  private serviceHeaders(): Record<string, string> {
+    const tenant = currentServiceTenant();
+    if (tenant && !this.agentServiceToken) throw new Error("Tenant requests require Agent service credentials");
+    return {
+      ...(this.agentServiceToken ? { Authorization: `Bearer ${this.agentServiceToken}` } : {}),
+      ...(tenant ? { [SERVICE_TENANT_HEADER]: encodeServiceTenant(tenant) } : {}),
+    };
   }
 
   private async pipeWebStream(upstream: Response, res: ServerResponse): Promise<void> {

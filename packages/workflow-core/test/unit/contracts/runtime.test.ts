@@ -20,6 +20,14 @@ const run: WorkflowRunSnapshot = {
 };
 
 describe("workflow runtime projection", () => {
+  it("资源失败清除输出，随后回放历史输出不能重新填充失败快照", () => {
+    const current: WorkflowRunSnapshot = { ...run, output: { secret: "large" }, nodeRuns: { agent: { nodeId: "agent", status: "succeeded", attempt: 1, output: { text: "large" } } } };
+    const failed = applyWorkflowRuntimeEventToSnapshot(current, { id: 10, runId: run.id, at: 10, type: "run.status", status: "failed", error: { code: "WORKFLOW_OUTPUT_LIMIT_EXCEEDED", message: "budget" } });
+    expect(failed.output).toBeUndefined();
+    expect(failed.nodeRuns.agent.output).toBeUndefined();
+    const replay = projectWorkflowRuntimeEvents(failed, [{ id: 1, runId: run.id, at: 1, type: "node.output", nodeId: "agent", output: { text: "history" } }, { id: 2, runId: run.id, at: 2, type: "run.status", status: "running" }]);
+    expect(replay).toEqual(failed);
+  });
   it("Subworkflow 内部节点只更新各自状态，不提前完成或重新激活逻辑 child", () => {
     const source = applyWorkflowRuntimeEventToSnapshot(run, {
       id: 1, runId: run.id, at: 1, type: "node.status", nodeId: "nested", containerId: "nested", instanceId: "instance-1", childRunId: "workflow-child", status: "running", attempt: 1,

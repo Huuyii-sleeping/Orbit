@@ -12,11 +12,14 @@ import {
   ORBIT_PRODUCT_RUN_ID_KEY,
 } from "../tools/tool-execution-adapter.js";
 import type { MastraWorkflowAgentResolver } from "./agent-executor.js";
+import { currentServiceTenant } from "@orbit/service-auth";
+import { ModelExecutionError } from "../../services/model-execution-error.js";
 
 type ResolverOptions = {
   registry: MastraAgentDefinitionRegistry;
   modelPolicyService: ModelPolicyServiceLike;
   modelCatalog?: ModelCatalog;
+  organizationModels?: MastraWorkflowAgentResolver;
 };
 
 function estimateTokens(input: string): number {
@@ -40,6 +43,10 @@ export class OrbitMastraWorkflowAgentResolver implements MastraWorkflowAgentReso
   }
 
   async stream(input: Parameters<MastraWorkflowAgentResolver["stream"]>[0]) {
+    if (currentServiceTenant()) {
+      if (!this.options.organizationModels) throw new ModelExecutionError("MODEL_DISABLED");
+      return this.options.organizationModels.stream(input);
+    }
     const config = input.node.config as LlmNodeConfig;
     const selection = await this.options.modelPolicyService.selectModel(
       "coding",

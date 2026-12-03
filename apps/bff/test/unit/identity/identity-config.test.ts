@@ -7,6 +7,24 @@ const env = {
 };
 
 describe("identity configuration", () => {
+  it("说明型技能默认关闭，必须依赖受限聊天且不能通过未知配置打开", () => {
+    expect(resolveIdentityConfig({}, env)).toMatchObject({ skillAccess: "disabled" });
+    expect(() => resolveIdentityConfig({}, { ...env, BFF_SAAS_SKILL_ACCESS: "all" })).toThrow("BFF_SAAS_SKILL_ACCESS");
+    expect(() => resolveIdentityConfig({}, { ...env, BFF_SAAS_SKILL_ACCESS: "restricted" })).toThrow("requires restricted chat");
+    expect(resolveIdentityConfig({}, { ...env, BFF_SAAS_SKILL_ACCESS: "restricted", BFF_SAAS_CHAT_ACCESS: "restricted", BFF_SAAS_MODEL_ACCESS: "restricted", BFF_SAAS_WORKFLOW_ACCESS: "restricted" })).toMatchObject({ skillAccess: "restricted" });
+  });
+  it("聊天默认关闭，只能在已开启组织模型时显式启用", () => {
+    expect(resolveIdentityConfig({}, env)).toMatchObject({ chatAccess: "disabled" });
+    expect(() => resolveIdentityConfig({}, { ...env, BFF_SAAS_CHAT_ACCESS: "all" })).toThrow("BFF_SAAS_CHAT_ACCESS");
+    expect(() => resolveIdentityConfig({}, { ...env, BFF_SAAS_CHAT_ACCESS: "restricted" })).toThrow("requires restricted model");
+    expect(resolveIdentityConfig({}, { ...env, BFF_SAAS_CHAT_ACCESS: "restricted", BFF_SAAS_MODEL_ACCESS: "restricted", BFF_SAAS_WORKFLOW_ACCESS: "restricted" })).toMatchObject({ chatAccess: "restricted" });
+  });
+  it("模型是独立受限开关，不能在 Workflow 关闭时启用", () => {
+    expect(resolveIdentityConfig({}, env)).toMatchObject({ modelAccess: "disabled" });
+    expect(() => resolveIdentityConfig({}, { ...env, BFF_SAAS_MODEL_ACCESS: "restricted" })).toThrow("requires restricted");
+    expect(() => resolveIdentityConfig({}, { ...env, BFF_SAAS_MODEL_ACCESS: "all" })).toThrow("BFF_SAAS_MODEL_ACCESS");
+    expect(resolveIdentityConfig({}, { ...env, BFF_SAAS_MODEL_ACCESS: "restricted", BFF_SAAS_WORKFLOW_ACCESS: "restricted" })).toMatchObject({ modelAccess: "restricted" });
+  });
   it("defaults to local only outside production and requires production identity", () => {
     expect(resolveIdentityConfig({}, {})).toEqual({ mode: "local" });
     expect(() => resolveIdentityConfig({}, { NODE_ENV: "production" })).toThrow(/OIDC_BASE_URL/);
@@ -33,5 +51,15 @@ describe("identity configuration", () => {
     }
     expect(() => resolveIdentityConfig({}, { ...env, NODE_ENV: "production", OIDC_BASE_URL: "http://127.0.0.1:3182" })).toThrow();
     expect(() => resolveIdentityConfig({}, { ...env, OIDC_JWKS_URL: "https://other.example.com/jwks" })).toThrow(/OIDC_JWKS_URL/);
+  });
+
+  it("Workflow 业务入口默认关闭，仅接受明确的受限开放配置", () => {
+    expect(resolveIdentityConfig({}, env)).toMatchObject({ workflowAccess: "disabled" });
+    expect(resolveIdentityConfig({}, { ...env, BFF_SAAS_WORKFLOW_ACCESS: "restricted" })).toMatchObject({ workflowAccess: "restricted" });
+    expect(() => resolveIdentityConfig({}, { ...env, BFF_SAAS_WORKFLOW_ACCESS: "all" })).toThrow("BFF_SAAS_WORKFLOW_ACCESS");
+    expect(resolveIdentityConfig({ identity: {
+      mode: "saas", baseURL: env.OIDC_BASE_URL, issuerBaseURL: env.OIDC_ISSUER_URL, jwksURL: env.OIDC_JWKS_URL,
+      clientID: env.OIDC_CLIENT_ID, clientSecret: env.OIDC_CLIENT_SECRET, sessionSecret: env.BFF_SESSION_SECRET, workflowAccess: "disabled",
+    } }, { ...env, BFF_SAAS_WORKFLOW_ACCESS: "restricted" })).toMatchObject({ workflowAccess: "disabled" });
   });
 });

@@ -1,3 +1,4 @@
+import { runWithServiceTenant } from "@orbit/service-auth";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -11,6 +12,25 @@ afterEach(() => {
 });
 
 describe("工作台模型连接", () => {
+  it("租户调用仓库在读取或解密之前拒绝，不修改本地密文和目录状态", () => {
+    const root = mkdtempSync(join(tmpdir(), "orbit-model-store-boundary-")); roots.push(root);
+    const store = new ModelConnectionStore(root);
+    const input = { name: "本机", provider: "openai-compatible", modelId: "local", baseUrl: "https://example.com/v1", apiKey: "private-store-key" };
+    const saved = store.create(input);
+    const before = readFileSync(join(root, "connections.json"), "utf8");
+    writeFileSync(join(root, "connections.json"), "broken-private-store");
+    runWithServiceTenant({ issuer: "https://id.example", tenantId: "alpha", subject: "alice" }, () => {
+      for (const operation of [
+        () => store.list(), () => store.list(true), () => store.get(saved.reference),
+        () => store.current(saved.id, saved.reference), () => store.create(input), () => store.revise(saved.id, input),
+        () => store.setDeleted(saved.id, saved.reference, true), () => store.setDeleted(saved.id, saved.reference, false),
+      ]) expect(operation).toThrowError(expect.objectContaining({ code: "MODEL_CONNECTION_SCOPE_REQUIRED", statusCode: 403 }));
+    });
+    expect(readFileSync(join(root, "connections.json"), "utf8")).toBe("broken-private-store");
+    writeFileSync(join(root, "connections.json"), before);
+    expect(store.get(saved.reference).apiKey).toBe(input.apiKey);
+  });
+
   it("删除和恢复无需解密密钥，非法请求不改变目录", () => {
     const root = mkdtempSync(join(tmpdir(), "orbit-model-delete-key-"));
     roots.push(root);

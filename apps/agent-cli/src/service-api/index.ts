@@ -9,6 +9,7 @@ import { AgentSkillService } from "../services/agent-skill-service.js";
 import { ToolCallService } from "../services/tool-call-service.js";
 import { ChatService, type ChatRequest, type ChatCallbacks } from "../services/chat-service.js";
 import { SessionCompactionService } from "../services/session-compaction-service.js";
+import type { OrganizationChatService } from "../services/organization-chat-service.js";
 
 /** 宿主门面仅需要工具目录，推理与存储通过运行端口提供。 */
 export type AgentServiceDeps = {
@@ -16,6 +17,7 @@ export type AgentServiceDeps = {
 };
 
 export type AgentServiceRuntimeOptions = {
+  organizationChat?: OrganizationChatService;
   runtimeGateway: RuntimeGateway;
   runtimeInfo?: () => Promise<Record<string, unknown>> | Record<string, unknown>;
 };
@@ -26,6 +28,7 @@ export type AgentServiceEventSubscriber = AgentHostEventSubscriber;
 
 /** 兼容 CLI、HTTP、MCP 的进程内门面；聊天业务由独立服务承载。 */
 export class AgentService {
+  readonly organizationChat?: OrganizationChatService;
   private readonly host: AgentHost;
   private readonly chats: ChatService;
   private readonly compaction: SessionCompactionService;
@@ -43,6 +46,7 @@ export class AgentService {
     runtimeOptions: AgentServiceRuntimeOptions,
   ) {
     this.host = host ?? new AgentHost();
+    this.organizationChat = runtimeOptions.organizationChat;
     this.runtimeGateway = runtimeOptions.runtimeGateway;
     this.runtimeInfoProvider = runtimeOptions.runtimeInfo;
     this.workflowRuntime = this.runtimeGateway.workflow;

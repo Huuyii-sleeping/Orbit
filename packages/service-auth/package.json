@@ -4,7 +4,19 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./http": {
+      "types": "./dist/tenant-http-limits.d.ts",
+      "import": "./dist/tenant-http-limits.js"
+    },
+    "./openbao": {
+      "types": "./dist/openbao-model-client.d.ts",
+      "import": "./dist/openbao-model-client.js"
+    },
+    "./sessions": {
+      "types": "./dist/session-memory.d.ts",
+      "import": "./dist/session-memory.js"
+    }
   },
   "files": ["dist"],
   "scripts": {
@@ -12,8 +24,13 @@
     "test": "vitest run --no-cache"
   },
   "devDependencies": {
+    "@types/express": "5.0.6",
     "@types/node": "^24.0.0",
+    "express": "5.2.1",
     "typescript": "^5.9.0",
     "vitest": "^2.0.5"
+  },
+  "dependencies": {
+    "express-rate-limit": "8.6.0"
   }
 }

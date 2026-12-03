@@ -14,9 +14,12 @@ import { WorkflowRunsModule } from "./workflow-runs/workflow-runs.module.js";
 import { WorkspaceModule } from "./workspace/workspace.module.js";
 import { ModelsModule } from "./models/models.module.js";
 import { IdentityModule } from "./identity/identity.module.js";
+import { OrganizationModelConnectionsModule } from "./models/organization-model-connections.module.js";
+import { OrganizationSkillsModule } from "./skills/organization-skills.module.js";
+import { OrganizationSessionsModule } from "./sessions/organization-sessions.module.js";
 
 /** BFF 进程启动配置，各领域仅接收自己需要的配置和共享资源。 */
-export type AppModuleOptions = AgentProxyOptions & LocalStoreOptions & SkillRegistryOptions & SopsModuleOptions;
+export type AppModuleOptions = AgentProxyOptions & LocalStoreOptions & SkillRegistryOptions & SopsModuleOptions & { organizationChatEnabled?: boolean; organizationSkillsEnabled?: boolean };
 
 /** 只装配业务模块和共享资源，不注册业务 controller 或 service。 */
 @Module({})
@@ -27,6 +30,7 @@ export class AppModule {
     const versions = AgentVersionStorageModule.register(database);
     const runtime = RuntimeModule.register(options);
     const skills = SkillsModule.register(options, store);
+    const organizationSkills = OrganizationSkillsModule.register(database, options.organizationSkillsEnabled === true);
     const sops = SopsModule.register(options, database, versions);
     const runs = WorkflowRunsModule.register({ runtime, database, versions, sops });
     return {
@@ -35,12 +39,14 @@ export class AppModule {
         ...(options.requireTenantContext ? [IdentityModule] : []),
         runtime,
         ModelsModule.register(runtime),
+        ...(options.requireTenantContext ? [OrganizationModelConnectionsModule.register(database)] : []),
+        ...(options.requireTenantContext ? [OrganizationSessionsModule.register({ database, versions, runtime, store, skills: organizationSkills, cleanupEnabled: options.organizationChatEnabled })] : []),
         WorkspaceModule.register(store),
         SessionsModule.register(runtime),
         skills,
         sops,
         runs,
-        AgentsModule.register({ store, versions, skills, runs, runtime }),
+        AgentsModule.register({ store, database, versions, skills, runs, runtime }),
       ],
     };
   }

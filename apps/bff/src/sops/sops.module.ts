@@ -1,3 +1,4 @@
+import { OrganizationModelConnectionsRepository } from "../models/organization-model-connections.repository.js";
 import { Module, type DynamicModule } from "@nestjs/common";
 import type { WorkflowStageECapabilityRegistry } from "@orbit/workflow-core";
 import type { SopDatabaseOptions } from "../storage/sop-database.js";
@@ -5,6 +6,7 @@ import { SopTemplatesController } from "./sop-templates.controller.js";
 import { SopsController } from "./sops.controller.js";
 import { SopsService } from "./sops.service.js";
 import { SqliteSopsRepository } from "./sqlite-sops.repository.js";
+import { OrganizationAuthorizationModule } from "../identity/organization-authorization.module.js";
 import { SOPS_REPOSITORY } from "./sops.repository.js";
 import {
   resolveWorkflowStageECapabilities,
@@ -25,9 +27,10 @@ export class SopsModule {
   ): DynamicModule {
     return {
       module: SopsModule,
-      imports: [database, agentVersions],
+      imports: [database, agentVersions, OrganizationAuthorizationModule.register(database)],
       controllers: [SopsController, SopTemplatesController],
       providers: [
+        OrganizationModelConnectionsRepository,
         {
           provide: WORKFLOW_STAGE_E_CAPABILITY_REGISTRY,
           useValue: resolveWorkflowStageECapabilities(options.workflowStageECapabilities),

@@ -6,6 +6,7 @@ import type {
   WorkflowNodeRunStatus,
   WorkflowRuntimeError,
 } from "@orbit/workflow-core";
+import { assertWorkflowOutputBudget, isWorkflowOutputLimitError, WORKFLOW_OUTPUT_LIMITS, WorkflowOutputLimitError } from "@orbit/workflow-core";
 import { z } from "zod";
 import { createStep, type OutputWriter, type Step } from "@mastra/core/workflows";
 import { assertWorkflowValueType, WorkflowVariableContext } from "../../workflows/context.js";
@@ -97,6 +98,9 @@ export const MASTRA_WORKFLOW_FRAME_SCHEMA = z.object({
   selectedPorts: z.record(z.array(z.string())),
   skippedNodeIds: z.array(z.string()),
   output: z.record(z.unknown()).optional(),
+}).transform((frame) => {
+  assertWorkflowOutputBudget(frame, WORKFLOW_OUTPUT_LIMITS.frameBytes);
+  return frame;
 });
 
 /** typed step 通过 Mastra outputWriter 发送给 Adapter 的内部产品事件。 */
@@ -268,11 +272,18 @@ async function executeNode(
     ...(frame.childRunId === undefined ? {} : { childRunId: frame.childRunId }),
   };
   let lastError: unknown;
+  let streamedBytes = 0;
+  let resourceFailure: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     let agentIdentity: WorkflowExecutionEventIdentity | undefined;
     let outputFailure: unknown;
     let pendingOutput = Promise.resolve();
     const emit = (payload: OrbitWorkflowNodeOutputEvent["payload"]): void => {
+      if (resourceFailure) throw resourceFailure;
+      try {
+        streamedBytes += assertWorkflowOutputBudget(payload, WORKFLOW_OUTPUT_LIMITS.eventBytes);
+        if (streamedBytes > WORKFLOW_OUTPUT_LIMITS.streamBytes) throw new WorkflowOutputLimitError();
+      } catch (error) { resourceFailure = error; throw error; }
       if (!outputWriter) return;
       pendingOutput = pendingOutput
         .then(() => outputWriter({ type: "orbit-workflow-node-event", payload } satisfies OrbitWorkflowNodeOutputEvent))
@@ -322,10 +333,13 @@ async function executeNode(
       }), node.execution.timeoutMs, signal);
       if (agentIdentity) emit({ ...agentIdentity, kind: "status", nodeId: node.id, status: "succeeded", attempt });
       await flushOutput();
+      if (resourceFailure) throw resourceFailure;
       if (result.suspend) {
+        if (result.suspend.payload !== undefined) assertWorkflowOutputBudget(result.suspend.payload, Math.min(ir.resourceBudget.limits.maxOutputBytes, WORKFLOW_OUTPUT_LIMITS.nodeBytes));
         if (!suspend) throw new Error(`节点 ${node.id} 请求暂停，但 Mastra suspend 不可用。`);
         return suspend(result.suspend.payload, { resumeLabel: node.id });
       }
+      assertWorkflowOutputBudget(result.outputs, Math.min(ir.resourceBudget.limits.maxOutputBytes, WORKFLOW_OUTPUT_LIMITS.nodeBytes));
       for (const port of node.ports.outputs) {
         if (result.outputs[port.id] !== undefined) {
           assertWorkflowValueType(`${node.id}.${port.id}`, port.dataType, result.outputs[port.id]);
@@ -348,6 +362,8 @@ async function executeNode(
       } catch (outputError) {
         executionError = outputError;
       }
+      // 执行器可能包装 emit 抛出的错误，资源失败一旦发生就不能被业务错误覆盖。
+      if (resourceFailure) throw resourceFailure;
       if (agentIdentity) {
         const error = executionError && typeof executionError === "object" ? executionError as Record<string, unknown> : {};
         emit({ ...agentIdentity, kind: "status", nodeId: node.id, status: signal.aborted ? "cancelled" : "failed", attempt,
@@ -361,12 +377,16 @@ async function executeNode(
         await flushOutput();
       }
       if (signal.aborted) throw executionError;
+      if (isWorkflowOutputLimitError(executionError)) throw executionError;
+      // 组织模型每次物理尝试都已准入和记账；授权/网络/额度失败不能被重试或 default 输出掩盖。
+      if (executionError instanceof Error && "code" in executionError && typeof executionError.code === "string" && executionError.code.startsWith("MODEL_")) throw executionError;
       lastError = executionError;
       if (attempt < maxAttempts) await delay(node.execution.retryBackoffMs, signal);
     }
   }
   if (node.execution.onError === "default") {
     const outputs = node.execution.defaultOutput ?? {};
+    assertWorkflowOutputBudget(outputs, Math.min(ir.resourceBudget.limits.maxOutputBytes, WORKFLOW_OUTPUT_LIMITS.nodeBytes));
     return {
       ...frame,
       nodeOutputs: { ...frame.nodeOutputs, [node.id]: outputs },
@@ -376,6 +396,7 @@ async function executeNode(
   }
   if (node.execution.onError === "route" && node.execution.errorPortId) {
     const error = lastError instanceof Error ? lastError.message : String(lastError);
+    assertWorkflowOutputBudget({ error }, Math.min(ir.resourceBudget.limits.maxOutputBytes, WORKFLOW_OUTPUT_LIMITS.nodeBytes));
     return {
       ...frame,
       nodeOutputs: { ...frame.nodeOutputs, [node.id]: { error } },

@@ -4,6 +4,8 @@ import { assertAgentServiceListenAddress, resolveAgentServiceToken, type AgentSe
 import type { Server } from "node:http";
 import type { Mastra } from "@mastra/core/mastra";
 import { NestFactory } from "@nestjs/core";
+import { WORKFLOW_PAYLOAD_LIMITS } from "@orbit/workflow-core";
+import { createTenantHttpLimits } from "@orbit/service-auth/http";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import {
   getOrCreateMastraRuntime,
@@ -15,12 +17,18 @@ import { AgentAppModule } from "./agent-app.module.js";
 import { OrbitHttpExceptionFilter } from "./orbit-http-exception.filter.js";
 import { OrbitShutdownService } from "./orbit-shutdown.service.js";
 import { createAgentServiceAuthMiddleware } from "./agent-service-auth.middleware.js";
+import { createAgentTenantMiddleware, resolveAgentDeploymentMode, type AgentDeploymentMode } from "./agent-tenant.middleware.js";
+import { mountOrganizationChatHttp } from "./sessions/organization-chat-http.js";
 
 /** Nest HTTP 装配选项；与独立入口共用服务认证和资源关闭契约。 */
 export type CreateNestAgentServerOptions = AgentServiceAuthOptions & {
+  /** 显式选择嵌入宿主模式；生产仍强制 SaaS。 */
+  mode?: AgentDeploymentMode;
   mastra?: Mastra;
   runtimeRoot?: string;
   cleanupMastra?: () => Promise<void>;
+  /** 持久化宿主完成关闭后释放运行目录。 */
+  releaseRuntime?: () => void;
   enableShutdownHooks?: boolean;
 };
 
@@ -87,30 +95,39 @@ export async function createNestAgentHttpServer(
 ): Promise<AgentServerLike> {
   // 生产缺少凭据时必须先失败，不能先初始化数据库或 Runtime。
   const token = resolveAgentServiceToken(options);
+  const mode = resolveAgentDeploymentMode(options.mode);
+  const tenantBoundary = createAgentTenantMiddleware(mode, token);
   const sharedRuntime = options.mastra
     ? null
     : await getOrCreateMastraRuntime({ root: options.runtimeRoot });
   const mastra = options.mastra ?? sharedRuntime?.mastra;
   if (!mastra) throw new Error("Mastra runtime is required to create the Nest Agent service");
   let cleaned = false;
-  const cleanupMastra = async () => {
+  const traffic = createTenantHttpLimits();
+  const cleanupMastra = async (signal?: string) => {
     if (cleaned) return;
     cleaned = true;
+    traffic.close();
+    await service.organizationChat?.close();
     if (options.cleanupMastra) {
       await options.cleanupMastra();
-      return;
-    }
-    if (sharedRuntime) {
+    } else if (sharedRuntime) {
       await shutdownMastraRuntime({ root: options.runtimeRoot });
-      return;
+    } else {
+      await mastra.shutdown();
     }
-    await mastra.shutdown();
+    // 信号停机可能仍有超过等待时限的执行，进程退出才释放独占锁。
+    if (!signal) options.releaseRuntime?.();
   };
   const app = await NestFactory.create<NestExpressApplication>(
     AgentAppModule.register({ service, mastra, cleanupMastra }),
-    { logger: false },
+    { logger: false, forceCloseConnections: mode === "saas" },
   );
   app.use(createAgentServiceAuthMiddleware(token));
+  app.use(tenantBoundary);
+  app.use(traffic.middleware);
+  app.useBodyParser("json", { limit: WORKFLOW_PAYLOAD_LIMITS.commandBytes, inflate: false });
+  if (service.organizationChat) mountOrganizationChatHttp(app.getHttpAdapter().getInstance(), service.organizationChat);
   app.useGlobalFilters(new OrbitHttpExceptionFilter());
   if (options.enableShutdownHooks) app.enableShutdownHooks(["SIGINT", "SIGTERM"]);
   return new NestAgentServer(app, app.get(OrbitShutdownService), token);
