@@ -41,3 +41,22 @@
 .tenant-studio .sop-interrupt-actions svg { width:18px; height:18px; }
 .tenant-studio .sop-interrupt-actions .approve { background:#2446c0; border-color:#2446c0; color:white; }
 .tenant-studio .sop-interrupt-error { color:#822c23; margin-top:12px; }
+
+.tenant-navigation { display:flex; gap:8px; padding:16px 28px 0; max-width:1320px; margin:auto; box-sizing:border-box; flex-wrap:wrap; }
+.tenant-navigation button[aria-current=page] { border-color:#2446c0; color:#152f91; background:#eef1ff; }
+.tenant-studio :is(button, a, input, textarea, select, summary):focus-visible { outline:2px solid #2446c0; outline-offset:3px; }
+.tenant-skill-row { display:block; font-size:12px; color:#667383; margin-top:6px; }
+.tenant-skill-facts { display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px 16px; font-size:13px; margin:20px 0; }
+.tenant-skill-facts dd { margin:0; overflow-wrap:anywhere; }
+.tenant-card details { padding:12px 0; border-top:1px solid #e5e8ee; }
+.tenant-card summary { cursor:pointer; font-weight:600; overflow-wrap:anywhere; }
+.tenant-skill-diff { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; }
+.tenant-skill-diff > div { min-width:0; }
+.tenant-skill-diff h4 { margin:12px 0 0; font-size:13px; color:#667383; }
+.tenant-skill-binding { font-size:13px; border-left:3px solid #cbd7fa; padding:8px 12px; margin:12px 0; overflow-wrap:anywhere; }
+.tenant-skill-binding p { margin:0 0 6px; }
+.tenant-studio fieldset { border:0; padding:0; min-width:0; margin:0; }
+.tenant-skill-options label { display:flex; align-items:flex-start; gap:10px; }
+.tenant-skill-options input { width:auto; margin-top:4px; flex-shrink:0; }
+.tenant-skill-options small { display:block; font-family:monospace; font-size:11px; overflow-wrap:anywhere; color:#667383; }
+@media (max-width:800px) { .tenant-navigation { padding:16px 16px 0; } .tenant-skill-diff { grid-template-columns:minmax(0,1fr); } .tenant-skill-facts { grid-template-columns:minmax(0,1fr); gap:4px; } .tenant-skill-facts dd { margin-bottom:10px; } }

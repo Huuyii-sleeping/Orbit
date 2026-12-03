@@ -9,3 +9,4 @@ export * from "./identity.js";
 export * from "./organization-sessions.js";
 
 export * from "./organization-skills.js";
+export * from "./organization-agents.js";

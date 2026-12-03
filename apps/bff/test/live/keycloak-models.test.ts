@@ -18,7 +18,9 @@ import { startModelProvider } from "../../../agent-cli/test/fixtures/model-provi
 import { ORGANIZATION_WORKFLOW_APPROVAL_POLICY } from "../../src/identity/workflow-approval-policy.js";
 import { organizationSkillFixture, verifyOrganizationSkills } from "../helpers/organization-skills-live.js";
 import { SopDatabase } from "../../src/storage/sop-database.js";
-import { OrganizationSkillsRepository } from "../../src/skills/organization-skills.repository.js";
+import { PlatformSkillsService } from "../../src/skills/platform-skills.service.js";
+import { createStaticWebFixture } from "../helpers/static-web-fixture.mjs";
+import { verifySkillManagementBrowser } from "../helpers/skills-browser-live.mjs";
 import { verifyOrganizationChat } from "../helpers/organization-chat-live.js";
 import Database from "better-sqlite3";
 
@@ -30,7 +32,12 @@ describe.skipIf(process.env.ORBIT_MODEL_SMOKE !== "1")("M2 真实身份、凭据
     const tls = JSON.parse(await readFile(process.env.ORBIT_KEYCLOAK_FIXTURE_PATH!, "utf8")) as { keyPath: string; certPath: string };
     const bao = JSON.parse(await readFile(process.env.ORBIT_OPENBAO_FIXTURE_PATH!, "utf8")) as { baseURL: string; token: string };
     let backend: string | undefined;
-    const proxy: Server = await createTestHttpsProxy(tls.keyPath, tls.certPath, () => backend);
+    let webURL: string | undefined;
+    if (process.env.ORBIT_SKILL_BROWSER_SMOKE === "1") {
+      const web = createStaticWebFixture(); webURL = await listenHttp(web);
+      cleanup.push(() => new Promise<void>(resolve => { web.closeAllConnections(); web.close(() => resolve()); }));
+    }
+    const proxy: Server = await createTestHttpsProxy(tls.keyPath, tls.certPath, (path: string) => webURL && !/^\/(api|auth|internal)(\/|\?|$)/.test(path) ? webURL : backend);
     cleanup.push(() => new Promise<void>((resolve) => { proxy.closeAllConnections(); proxy.close(() => resolve()); }));
     const baseURL = (await listenHttp(proxy)).replace("http:", "https:");
     const identity = await createKeycloakFixture(process.env.ORBIT_KEYCLOAK_FIXTURE_PATH!, baseURL); cleanup.push(identity.close);
@@ -81,7 +88,7 @@ describe.skipIf(process.env.ORBIT_MODEL_SMOKE !== "1")("M2 真实身份、凭据
     let publicReference = "";
     if (process.env.ORBIT_SKILL_SMOKE === "1") {
       const platform = new SopDatabase({ sopDataRoot: join(root, "sops") });
-      try { publicReference = new OrganizationSkillsRepository(platform).importPublic(organizationSkillFixture("1.0.0", "M4_PUBLIC_REFERENCE_GUIDE")).reference; }
+      try { publicReference = new PlatformSkillsService(platform).importPackage(organizationSkillFixture("1.0.0", "M4_PUBLIC_REFERENCE_GUIDE")).reference; }
       finally { platform.onModuleDestroy(); }
     }
     const bff = await createBffHttpServer({ agentBaseUrl: agent.baseURL, agentServiceToken: serviceToken, filePath: join(root, "business.json"), sopDataRoot: join(root, "sops"), skillDataRoot: join(root, "skills"),
@@ -100,6 +107,10 @@ describe.skipIf(process.env.ORBIT_MODEL_SMOKE !== "1")("M2 真实身份、凭据
     };
     const modelInput = { name: "组织模型", provider: "openai-compatible", modelId: "test-model", baseUrl: "https://models.example/v1", credential: { name: "primary", version: 1 } };
     const created = await api(alice, "/api/organization-model-connections", modelInput); expect(created.status).toBe(201);
+    if (process.env.ORBIT_SKILL_BROWSER_SMOKE === "1" && process.env.ORBIT_SKILL_BROWSER_ONLY === "1") {
+      await verifySkillManagementBrowser({ baseURL, identity, modelReference: created.data.reference, requests: upstream.requests });
+      return;
+    }
     expect((await api(bob, "/api/organization-model-connections")).status).toBe(403);
     expect((await api(mallory, `/api/organization-model-connections/${created.data.id}`)).status).toBe(404);
     expect((await api(mallory, "/api/organization-model-connections")).data.connections).toEqual([]);
@@ -200,6 +211,7 @@ describe.skipIf(process.env.ORBIT_MODEL_SMOKE !== "1")("M2 真实身份、凭据
       const remaining = JSON.parse(await readFile(join(root, ".runtime", "organization-chat.json"), "utf8"));
       expect(remaining.sessions).toEqual({}); expect(Object.keys(remaining.purged)).toHaveLength(1);
     }
+    if (process.env.ORBIT_SKILL_BROWSER_SMOKE === "1") await verifySkillManagementBrowser({ baseURL, identity, modelReference: updated.data.reference, requests: upstream.requests });
     for (const secret of [keys.alpha, keys.beta, bffToken, executorToken]) expect(agent.output()).not.toContain(secret);
     const inspect = async (directory: string): Promise<void> => {
       for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -212,5 +224,5 @@ describe.skipIf(process.env.ORBIT_MODEL_SMOKE !== "1")("M2 真实身份、凭据
       }
     };
     await inspect(root); // 包含产品 SQLite、WAL、Runtime journal/snapshot 和框架日志。
-  }, process.env.ORBIT_CHAT_SMOKE === "1" ? 240_000 : 120_000);
+  }, process.env.ORBIT_SKILL_BROWSER_SMOKE === "1" ? 360_000 : process.env.ORBIT_CHAT_SMOKE === "1" ? 240_000 : 120_000);
 });

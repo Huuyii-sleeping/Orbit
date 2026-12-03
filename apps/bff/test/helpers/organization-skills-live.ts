@@ -42,6 +42,14 @@ export async function verifyOrganizationSkills(input: {
   expect((await api(alice, path, organizationSkillFixture("1.0.0", "M4_OVERWRITE_MUST_FAIL"))).status).toBe(409);
   const two = await api(alice, path, organizationSkillFixture("2.0.0", "M4_NEW_VERSION_MUST_NOT_REPLACE_V1")); expect(two.status).toBe(201);
   expect((await api(bob, `${path}/${encodeURIComponent(two.data.reference)}/publish`, { packageSha256: two.data.packageSha256 })).status).toBe(200);
+  const secondPath = `${path}/${encodeURIComponent(two.data.reference)}`;
+  const secondState = (await api(alice, secondPath)).data;
+  expect((await api(bob, `${secondPath}/lifecycle/withdraw`, { expectedRevision: secondState.revision })).data.state).toBe("withdrawn");
+  const withdrawn = (await api(alice, secondPath)).data;
+  expect((await api(bob, `${secondPath}/lifecycle/restore`, { expectedRevision: withdrawn.revision })).status).toBe(409);
+  expect((await api(bob, `${secondPath}/lifecycle/reclaim`, { expectedRevision: withdrawn.revision })).data).toMatchObject({ state: "reclaimed", bytes: 0 });
+  expect((await api(alice, `${secondPath}/package`)).status).toBe(410);
+  expect((await api(alice, path, organizationSkillFixture("2.0.0", "M4_NEW_VERSION_MUST_NOT_REPLACE_V1"))).error.code).toBe("SKILL_VERSION_RECLAIMED");
   const downloaded = await api(alice, `${path}/${encodeURIComponent(reference)}/package`); expect(downloaded.status).toBe(200);
   expect(JSON.stringify(downloaded.data)).toContain("M4_PINNED_ORGANIZATION_GUIDE_V1");
   for (const jar of [alice, mallory]) {

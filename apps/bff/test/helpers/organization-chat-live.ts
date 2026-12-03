@@ -44,6 +44,22 @@ export async function verifyOrganizationChat(input: {
   }
   expect((await api(alice, `${path}/messages`, { ...command, message: "changed" })).status).toBe(409);
   expect((await api(alice, `${path}/history`)).data.messages.map((message: { content: string }) => message.content)).toEqual([command.message, '{"text":"adapter-ok"}']);
+  if (input.skillReferences?.length) {
+    const skillPath = `/api/organization-skills/${encodeURIComponent(input.skillReferences[0]!)}`;
+    const refs = await api(alice, `${skillPath}/references`);
+    expect(refs.data).toMatchObject({ totalProfiles: 1, totalVersions: 1 });
+    const state = (await api(alice, skillPath)).data;
+    expect((await api(bob, `${skillPath}/lifecycle/disable`, { expectedRevision: state.revision })).data.state).toBe("disabled");
+    const requestsBeforeDisabled = input.requests.length;
+    expect((await api(alice, `${path}/messages`, { idempotencyKey: "disabled-skill", message: "must not execute" })).error.code).toBe("SKILL_UNAVAILABLE_FOR_USE");
+    expect((await api(alice, `${path}/history`)).status).toBe(200);
+    expect((await api(alice, `${path}/runs/${first.data.id}`)).status).toBe(200);
+    expect(input.requests).toHaveLength(requestsBeforeDisabled);
+    const disabled = (await api(alice, skillPath)).data;
+    expect((await api(bob, `${skillPath}/lifecycle/reclaim`, { expectedRevision: disabled.revision })).error.code).toBe("SKILL_REFERENCED");
+    expect((await api(bob, `${skillPath}/lifecycle/restore`, { expectedRevision: state.revision })).error.code).toBe("SKILL_REVISION_CONFLICT");
+    expect((await api(bob, `${skillPath}/lifecycle/restore`, { expectedRevision: disabled.revision })).data.state).toBe("active");
+  }
   await input.restart();
   const replayed = await api(alice, `${path}/messages`, command); expect(replayed.data.id).toBe(first.data.id); expect(input.requests).toHaveLength(before + 1);
   const stream = await fetch(`${input.baseURL}${path}/runs/${first.data.id}/events`, { headers: { Cookie: alice.header() }, signal: AbortSignal.timeout(5_000) });
@@ -88,9 +104,21 @@ export async function verifyOrganizationChat(input: {
   expect((await api(editor, `${path}/history`)).status).toBe(404);
   expect((await api(alice, `${path}/runs/${hanging.data.id}/cancel`, {})).data.status).toBe("cancelled"); input.state.hold = false;
   for (let i = 0; i < 2; i++) {
-    const sent = await api(alice, `${path}/messages`, { idempotencyKey: `long-${i}`, message: `${"History context ".repeat(35)} ${i}` }); expect(sent.status).toBe(202); expect((await awaitRun(sent.data.id)).status).toBe("succeeded");
+    const command = { idempotencyKey: `long-${i}`, message: `${"History context ".repeat(35)} ${i}` };
+    let sent = await api(alice, `${path}/messages`, command);
+    if (sent.status === 429) {
+      expect(sent.error.code).toBe("TENANT_REQUEST_RATE_LIMIT");
+      await delay(61_000); sent = await api(alice, `${path}/messages`, command);
+    }
+    expect(sent.status).toBe(202); expect((await awaitRun(sent.data.id)).status).toBe("succeeded");
   }
-  const compact = await api(alice, `${path}/compact`, { idempotencyKey: "compact", keepRecent: 2 }); expect(compact.status).toBe(202);
+  const compactCommand = { idempotencyKey: "compact", keepRecent: 2 };
+  let compact = await api(alice, `${path}/compact`, compactCommand);
+  if (compact.status === 429) {
+    expect(compact.error.code).toBe("TENANT_REQUEST_RATE_LIMIT");
+    await delay(61_000); compact = await api(alice, `${path}/compact`, compactCommand);
+  }
+  expect(compact.status).toBe(202);
   expect((await awaitRun(compact.data.id)).status).toBe("succeeded");
   const compacted = await api(alice, `${path}/history`); expect(compacted.data.messages).toHaveLength(2); expect(compacted.data.summary).toContain("adapter-ok");
   await input.restart(); expect((await api(alice, `${path}/history`)).data.summary).toContain("adapter-ok");

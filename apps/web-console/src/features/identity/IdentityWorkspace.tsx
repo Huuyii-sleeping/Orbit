@@ -6,7 +6,7 @@ import { fetchIdentityConfiguration, fetchIdentitySession, logoutIdentity, selec
 import "./identity-workspace.css";
 
 const LocalWorkspace = lazy(() => import("../../app/App").then((module) => ({ default: module.App })));
-const TenantWorkspace = lazy(() => import("../../pages/TenantWorkflowPage").then((module) => ({ default: module.TenantWorkflowPage })));
+const TenantWorkspace = lazy(() => import("../../pages/TenantSaasWorkspace").then((module) => ({ default: module.TenantSaasWorkspace })));
 const channelName = "orbit-session-change-v1";
 
 type IdentityState = { phase: "loading" | "error" | "anonymous" | "ready"; config?: BrowserIdentityConfiguration; session?: BrowserIdentitySession; error?: string };
@@ -74,15 +74,14 @@ export function IdentityWorkspace() {
   const scope = JSON.stringify([session.issuer, session.user.subject, session.tenantId, session.permissions]);
   return <div className="tenant-studio">
     <header className="tenant-topbar">
-      <a className="tenant-brand" href="/">Orbit</a><span>组织工作流</span>
+      <a className="tenant-brand" href="/">Orbit</a><span>组织工作台</span>
       <label>当前组织<select aria-label="当前组织" disabled={busy} value={session.tenantId} onChange={(event) => void change(() => selectOrganization(event.target.value, session))}>
         {session.organizations.map((organization) => <option key={organization.id} value={organization.id}>{organization.alias}</option>)}
       </select></label>
       <span className="tenant-user">{session.user.subject}</span><button disabled={busy} onClick={() => void change(() => logoutIdentity(session))}>退出登录</button>
     </header>
     <Suspense fallback={<p role="status">正在加载工作流…</p>}>
-      {state.config?.workflowAccess === "restricted" ? <TenantWorkspace key={scope} session={session} onSessionInvalid={() => void refresh(true)} />
-        : <main className="tenant-entry"><h1>工作流尚未开放</h1><p>当前可登录并选择组织，工作流服务等待部署验收。</p></main>}
+      <TenantWorkspace key={scope} config={state.config!} session={session} onSessionInvalid={() => void refresh(true)} />
     </Suspense>
   </div>;
 }

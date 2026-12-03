@@ -58,8 +58,8 @@ try {
     baoConfigPath = join(root, "openbao-https.json");
     await writeFile(baoConfigPath, JSON.stringify({ ...baoConfig, baseURL: `https://127.0.0.1:${baoProxy.address().port}` }), { mode: 0o600 });
   }
-  const result = await exec("pnpm", ["--filter", "agent-bff", "test", "test/live/keycloak-workflow.test.ts", ...(models ? ["test/live/keycloak-models.test.ts"] : []), ...(browser ? ["test/live/keycloak-browser.test.mjs"] : []), ...(capacity ? ["test/live/keycloak-capacity.test.ts"] : []), "--maxWorkers=1", "--minWorkers=1"], {
-    env: { ...process.env, NODE_ENV: "production", NODE_EXTRA_CA_CERTS: certPath, ORBIT_KEYCLOAK_FIXTURE_PATH: configPath, ORBIT_OPENBAO_FIXTURE_PATH: baoConfigPath ?? "", ORBIT_MODEL_SMOKE: models ? "1" : "", ORBIT_CHAT_SMOKE: chat ? "1" : "", ORBIT_SKILL_SMOKE: process.argv.includes("--skills") ? "1" : "", ORBIT_BROWSER_SMOKE: browser ? "1" : "", ORBIT_CAPACITY_SMOKE: capacity ? "1" : "" }, timeout: chat ? 480_000 : 300_000, maxBuffer: 4_194_304,
+  const result = await exec("pnpm", ["--filter", "agent-bff", "test", ...(process.env.ORBIT_SKILL_BROWSER_ONLY === "1" ? [] : ["test/live/keycloak-workflow.test.ts"]), ...(models ? ["test/live/keycloak-models.test.ts"] : []), ...(browser ? ["test/live/keycloak-browser.test.mjs"] : []), ...(capacity ? ["test/live/keycloak-capacity.test.ts"] : []), "--maxWorkers=1", "--minWorkers=1"], {
+    env: { ...process.env, NODE_ENV: "production", NODE_EXTRA_CA_CERTS: certPath, ORBIT_KEYCLOAK_FIXTURE_PATH: configPath, ORBIT_OPENBAO_FIXTURE_PATH: baoConfigPath ?? "", ORBIT_SKILL_BROWSER_SMOKE: process.argv.includes("--skills-browser") ? "1" : "", ORBIT_MODEL_SMOKE: models ? "1" : "", ORBIT_CHAT_SMOKE: chat ? "1" : "", ORBIT_SKILL_SMOKE: process.argv.includes("--skills") ? "1" : "", ORBIT_BROWSER_SMOKE: browser ? "1" : "", ORBIT_CAPACITY_SMOKE: capacity ? "1" : "" }, timeout: chat ? 480_000 : 300_000, maxBuffer: 4_194_304,
   });
   process.stdout.write(result.stdout); process.stderr.write(result.stderr);
 } catch (error) {

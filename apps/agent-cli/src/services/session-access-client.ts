@@ -9,10 +9,10 @@ export class OrganizationChatError extends Error {
 /** Agent 每次访问最新会话可见性；控制面故障默认拒绝，不缓存授权。 */
 export class SessionAccessClient {
   constructor(private readonly baseURL: string, private readonly token: string, private readonly fetchImpl: typeof fetch = fetch) {}
-  async get(sessionId: string): Promise<OrganizationSessionExecution> {
+  async get(sessionId: string, purpose: "read" | "execute" = "read"): Promise<OrganizationSessionExecution> {
     let response: Response | undefined;
     try {
-      response = await this.fetchImpl(resolveServiceEndpoint(`/internal/sessions/${encodeURIComponent(sessionId)}/access`, this.baseURL), {
+      response = await this.fetchImpl(resolveServiceEndpoint(`/internal/sessions/${encodeURIComponent(sessionId)}/access?purpose=${purpose}`, this.baseURL), {
         redirect: "error", signal: AbortSignal.timeout(5_000), headers: { Authorization: `Bearer ${this.token}`,
           [SERVICE_TENANT_HEADER]: encodeServiceTenant(requireServiceTenant()) } });
       if (!response.ok) throw new OrganizationChatError(response.status === 404 ? 404 : 503, response.status === 404 ? "SESSION_NOT_FOUND" : "SESSION_CONTROL_UNAVAILABLE");

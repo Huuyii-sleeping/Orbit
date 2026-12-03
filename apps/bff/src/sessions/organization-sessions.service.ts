@@ -43,13 +43,13 @@ export class OrganizationSessionsService {
   }
 
   /** 受信 Agent 回调仅查最新持久化可见性；用户角色在公共入口验证，后台不采信自报角色。 */
-  execution(id: string) {
+  execution(id: string, purpose: "read" | "execute" = "execute") {
     const session = this.sessions.get(id);
     const version = this.versions.resolvePublishedVersion(session.agentProfileId, session.agentVersionId);
     if (!version || !version.modelId || version.toolPolicy.allowedToolIds.length || version.skillPolicy.bindings.length && !this.skills) throw new OrganizationSessionError(403, "SESSION_CAPABILITY_NOT_ISOLATED", "会话执行配置不可用。");
-    const skillInstructions = this.skills?.instructions(version.skillPolicy.bindings) ?? [];
+    const skillInstructions = purpose === "execute" ? this.skills?.instructions(version.skillPolicy.bindings) ?? [] : [];
     const instructions = [...version.instructions, ...skillInstructions];
-    assertOrganizationAgentContext(instructions);
+    if (purpose === "execute") assertOrganizationAgentContext(instructions);
     return { ...session, modelReference: version.modelId, instructions };
   }
 

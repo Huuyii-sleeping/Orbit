@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { migrateOrganizationSkills } from "../../../src/storage/migrations/organization-skills.js";
 import { SopDatabase } from "../../../src/storage/sop-database.js";
 import { SqliteSopsRepository } from "../../../src/sops/sqlite-sops.repository.js";
 import { createTestDraft } from "../sops/test-fixtures.js";
@@ -23,7 +24,7 @@ describe("SopDatabase", () => {
   it("启用 WAL 并创建显式迁移表、SOP 运行表和 AgentVersion，但不创建审批产品表", async () => {
     const database = new SopDatabase({ sopDataRoot: await root() });
     try {
-      expect(database.health()).toMatchObject({ ok: true, journalMode: "wal", migrationVersion: 15 });
+      expect(database.health()).toMatchObject({ ok: true, journalMode: "wal", migrationVersion: 17 });
       const tables = database.database.prepare("select name from sqlite_master where type = 'table' order by name").all() as Array<{ name: string }>;
       expect(tables.map((item) => item.name)).toEqual(expect.arrayContaining([
         "schema_migrations",
@@ -123,6 +124,56 @@ describe("SopDatabase", () => {
     }
   });
 
+  it.each(["master v15", "M4 v15", "M4 v16"])("从 %s 保留技能、审计和运行数据", async (schema) => {
+    const sopDataRoot = await root();
+    const legacy = new SopDatabase({ sopDataRoot });
+    try {
+      const db = legacy.database;
+      if (schema === "master v15") {
+        db.exec(`drop table platform_skill_audit;
+          drop table organization_skill_versions;
+          delete from schema_migrations where version in (14, 16, 17);`);
+        migrateOrganizationSkills(db);
+      } else {
+        db.exec(`alter table workflow_runs drop column definition_json;
+          delete from schema_migrations where version = 15;
+          update schema_migrations set version = 15 where version = 16;
+          update schema_migrations set version = 16 where version = 17;`);
+        if (schema === "M4 v15") {
+          db.exec(`drop table platform_skill_audit;
+            delete from schema_migrations where version = 16;`);
+        } else {
+          db.exec(`insert into platform_skill_audit values
+            ('audit', 'operator', 'disable', 'skill-ref', '${"a".repeat(64)}', 'active', 'disabled', 1, 3);`);
+        }
+      }
+      db.prepare(`insert into organization_skill_versions
+        (issuer,tenant_id,reference,skill_id,version,name,package_sha256,package_json,bytes,created_by,created_at,published_at)
+        values ('','','skill-ref','guide','1.0.0','Guide',?,'{"files":[]}',12,'operator',1,2)`).run("a".repeat(64));
+      db.exec(`insert into workflow_runs (id,workflow_id,mode,status,input_json,created_at)
+        values ('run','workflow','draft','succeeded','{}',1);`);
+      if (schema === "master v15") {
+        db.exec(`update workflow_runs set definition_json='{"nodes":[]}' where id='run';`);
+      } else {
+        db.exec("update organization_skill_versions set state='disabled', revision=1");
+      }
+    } finally { legacy.onModuleDestroy(); }
+
+    const upgraded = new SopDatabase({ sopDataRoot });
+    try {
+      const db = upgraded.database;
+      expect(upgraded.health().migrationVersion).toBe(17);
+      expect(db.prepare("select version from schema_migrations where version >= 15 order by version").pluck().all())
+        .toEqual([15, 16, 17]);
+      expect(db.prepare("select state,revision,package_json from organization_skill_versions where reference='skill-ref'").get())
+        .toEqual({ state: schema === "master v15" ? "active" : "disabled", revision: schema === "master v15" ? 0 : 1, package_json: '{"files":[]}' });
+      expect(db.prepare("select definition_json from workflow_runs where id='run'").pluck().get())
+        .toBe(schema === "master v15" ? '{"nodes":[]}' : null);
+      expect(db.prepare("select actor from platform_skill_audit").pluck().all())
+        .toEqual(schema === "M4 v16" ? ["operator"] : []);
+    } finally { upgraded.onModuleDestroy(); }
+  });
+
   it("从 v6 迁移时保留旧数据在本地命名空间，并允许租户使用相同 ID", async () => {
     const dataRoot = await root();
     const path = join(dataRoot, "workflows.sqlite");
@@ -166,7 +217,7 @@ describe("SopDatabase", () => {
     } finally { legacy.close(); }
     const database = new SopDatabase({ sopDataRoot: dataRoot, requireTenantContext: true });
     try {
-      expect(database.health().migrationVersion).toBe(15);
+      expect(database.health().migrationVersion).toBe(17);
       for (const table of ["sop_drafts", "sop_versions", "sop_templates", "agent_versions"]) {
         const row = database.database.prepare(`select issuer, tenant_id from ${table}`).get() as { issuer: string; tenant_id: string };
         expect(row).toEqual({ issuer: "", tenant_id: "" });

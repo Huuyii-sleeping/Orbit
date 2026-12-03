@@ -1,9 +1,12 @@
 import { migrateOrganizationModelConnections } from "./migrations/organization-model-connections.js";
 import { migrateModelInvocations } from "./migrations/model-invocations.js";
 import { migrateOrganizationSessions } from "./migrations/organization-sessions.js";
+import { migratePlatformSkillAudit } from "./migrations/platform-skill-audit.js";
+import { migrateSkillLifecycle } from "./migrations/skill-lifecycle.js";
 import { migrateOrganizationSkills } from "./migrations/organization-skills.js";
 import { migrateSessionRetention } from "./migrations/session-retention.js";
 import { migrateOrganizationAuthorization } from "./migrations/organization-authorization.js";
+import { reconcilePreviewSkillMigrations } from "./migrations/preview-skill-migrations.js";
 import { replaceSopBackup } from "../sops/sop-backup.js";
 import { Injectable, type OnModuleDestroy } from "@nestjs/common";
 import Database from "better-sqlite3";
@@ -20,7 +23,7 @@ export type SopDatabaseOptions = {
   requireTenantContext?: boolean;
 };
 
-const latestMigrationVersion = 15;
+const latestMigrationVersion = 17;
 
 function readPragmaValue(row: unknown, key: string): string {
   if (!row || typeof row !== "object") return "";
@@ -126,7 +129,8 @@ export class SopDatabase implements OnModuleDestroy {
         "select issuer, tenant_id, connection_id, reference, revision, config_json, created_at from organization_model_revisions limit 0",
         "select issuer, tenant_id, id, reference, charged_tokens, completion_json from organization_model_invocations limit 0",
         "select issuer,tenant_id,id,created_by,visibility,revision,agent_profile_id,agent_version_id,deleted_at,expires_at,memory_cleaned_at from organization_sessions limit 0",
-        "select issuer,tenant_id,reference,skill_id,version,package_sha256,package_json,bytes,published_at from organization_skill_versions limit 0",
+        "select issuer,tenant_id,reference,skill_id,version,package_sha256,package_json,bytes,published_at,state,revision from organization_skill_versions limit 0",
+        "select id,actor,action,reference,package_sha256,before_state,after_state,revision,created_at from platform_skill_audit limit 0",
         "select issuer, tenant_id, operation_id, subject, action, resource_type, resource_id, phase, detail_json, created_at from organization_audit_events limit 0",
       ];
       for (const sql of requiredSchema) candidate.database.prepare(sql).all();
@@ -492,6 +496,9 @@ export class SopDatabase implements OnModuleDestroy {
         database.prepare("insert into schema_migrations(version, applied_at) values (?, ?)").run(15, Date.now());
       })();
     }
+    const skillMigrationVersion = reconcilePreviewSkillMigrations(database);
+    if (skillMigrationVersion < 16) migrateSkillLifecycle(database);
+    if (skillMigrationVersion < 17) migratePlatformSkillAudit(database);
     const after = database.prepare("select coalesce(max(version), 0) as version from schema_migrations").get() as { version: number };
     if (after.version !== latestMigrationVersion) throw new SopStorageError(`不支持的 SOP 数据库迁移版本：${after.version}。`);
   }

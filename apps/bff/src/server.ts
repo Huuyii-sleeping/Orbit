@@ -40,7 +40,8 @@ export async function createBffHttpServer(options: BffServerOptions): Promise<Se
     expressApp.get("/api/auth/config", (_req, res) => {
       if (saas) markSaasResponse(res);
       const config: BrowserIdentityConfiguration = { mode: identityConfig.mode,
-        workflowAccess: identityConfig.mode === "saas" ? identityConfig.workflowAccess : "disabled" };
+        workflowAccess: identityConfig.mode === "saas" ? identityConfig.workflowAccess : "disabled",
+        ...(identityConfig.mode === "saas" && identityConfig.skillAccess === "restricted" ? { skillAccess: "restricted" as const } : {}) };
       writeJson(res, 200, { ok: true, ...config });
     });
     if (saas) {

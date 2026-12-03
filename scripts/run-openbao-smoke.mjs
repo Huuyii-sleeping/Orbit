@@ -35,7 +35,7 @@ try {
   process.stdout.write(result.stdout); process.stderr.write(result.stderr);
   if (process.argv.includes("--identity") || process.argv.includes("--chat") || process.argv.includes("--skills")) {
     console.info("Verifying complete M2 identity and model execution path...");
-    const identity = await exec("pnpm", ["exec", "node", "scripts/run-keycloak-smoke.mjs", "--models", ...((process.argv.includes("--chat") || process.argv.includes("--skills")) ? ["--chat"] : []), ...(process.argv.includes("--skills") ? ["--skills"] : [])], {
+    const identity = await exec("pnpm", ["exec", "node", "scripts/run-keycloak-smoke.mjs", "--models", ...((process.argv.includes("--chat") || process.argv.includes("--skills")) ? ["--chat"] : []), ...(process.argv.includes("--skills") ? ["--skills"] : []), ...(process.argv.includes("--skills-browser") ? ["--skills-browser"] : [])], {
       env: { ...process.env, ORBIT_OPENBAO_FIXTURE_PATH: configPath }, timeout: 600_000, maxBuffer: 4_194_304,
     });
     process.stdout.write(identity.stdout); process.stderr.write(identity.stderr);
