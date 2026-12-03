@@ -1,3 +1,4 @@
+import type { OrganizationSkillTransition } from "@orbit/runtime-contracts";
 import { Controller, Get, Post, Body, Param, Query, Inject, Res } from "@nestjs/common";
 import type { ServerResponse } from "node:http";
 import { OrganizationSkillsService } from "./organization-skills.service.js";
@@ -13,6 +14,8 @@ export class OrganizationSkillsController {
   @Post() upload(@Body() body: unknown, @Res() res: ServerResponse) { return this.respond(res, () => this.service.upload(body), 201); }
   @Get(":reference") get(@Param("reference") reference: string, @Res() res: ServerResponse) { return this.respond(res, () => this.service.get(reference)); }
   @Get(":reference/package") download(@Param("reference") reference: string, @Res() res: ServerResponse) { return this.respond(res, () => this.service.download(reference)); }
+  @Get(":reference/references") references(@Param("reference") reference: string, @Res() res: ServerResponse) { return this.respond(res, () => this.service.references(reference)); }
+  @Post(":reference/lifecycle/:action") transition(@Param("reference") reference: string, @Param("action") action: OrganizationSkillTransition, @Body() body: unknown, @Res() res: ServerResponse) { return this.respond(res, () => this.service.transition(reference, action, body)); }
   @Post(":reference/publish") publish(@Param("reference") reference: string, @Body() body: unknown, @Res() res: ServerResponse) { return this.respond(res, () => this.service.publish(reference, body)); }
   private async respond(res: ServerResponse, operation: () => unknown, status = 200) {
     res.setHeader("Cache-Control", "no-store");

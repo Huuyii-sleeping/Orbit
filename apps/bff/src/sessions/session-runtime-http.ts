@@ -16,7 +16,11 @@ export function mountSessionRuntimeHttp(app: Express, sessions: OrganizationSess
     catch { writeJson(res, 401, errorPayload("SESSION_AUTH_REQUIRED", "Trusted session identity is required")); }
   });
   router.get("/:id/access", (req, res) => {
-    try { writeJson(res, 200, { ok: true, data: sessions.execution(String(req.params.id)) }); }
+    try {
+      const purpose = req.query.purpose ?? "execute";
+      if (purpose !== "read" && purpose !== "execute") throw new OrganizationSessionError(400, "SESSION_INPUT_INVALID", "会话访问目的无效。");
+      writeJson(res, 200, { ok: true, data: sessions.execution(String(req.params.id), purpose) });
+    }
     catch (error) { writeJson(res, (error instanceof OrganizationSessionError || error instanceof OrganizationSkillError) ? error.statusCode : 503,
       errorPayload((error instanceof OrganizationSessionError || error instanceof OrganizationSkillError) ? error.code : "SESSION_CONTROL_UNAVAILABLE", "Session access is unavailable")); }
   });

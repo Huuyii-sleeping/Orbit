@@ -103,7 +103,7 @@ describe.skipIf(!process.env.ORBIT_OPENBAO_FIXTURE_PATH)("真实 OpenBao KV v2 �
     await app.close();
     const reopened = new SopDatabase({ sopDatabasePath: pathOnDisk, requireTenantContext: true });
     try {
-      expect(reopened.health().migrationVersion).toBe(14);
+      expect(reopened.health().migrationVersion).toBe(17);
       expect(reopened.database.prepare("select count(*) as count from organization_model_connections").get()).toEqual({ count: 2 });
       expect(reopened.database.prepare("pragma foreign_key_check").all()).toEqual([]);
       expect(JSON.stringify(reopened.database.prepare("select config_json from organization_model_revisions").all())).not.toContain(secret);

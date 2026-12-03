@@ -33,7 +33,7 @@ M2 已接通组织模型管理、固定引用、OpenBao 独立凭据、无工具
 
 M3 的私有/显式组织共享聊天、历史、摘要、SSE 和删除保留期见 [组织会话与 Memory](docs/organization-sessions-and-memory.md)。服务端提供独立 API，两端聊天开关默认关闭，不扩大本机工作台入口。
 
-M4 本轮限定组织说明型技能：安全上传、独立公共/私有目录、固定发布与聊天绑定；文件、代码和网络执行继续关闭，详见 [说明型技能](docs/organization-instruction-skills.md)。
+M4 本轮限定组织说明型技能：安全上传、独立公共/私有目录、固定发布与聊天绑定，并支持组织版本停用/恢复、撤回和未引用正文回收；SaaS 管理页提供预览、版本比较、Agent 固定绑定与私有验证聊天，公共版本通过部署 CLI 治理并记录系统操作者审计；通用文件、代码和网络执行继续关闭，详见 [说明型技能](docs/organization-instruction-skills.md)。
 
 服务端后续开发按 [Server 开发路线与进度](docs/server-development-roadmap.md) 推进，文档包含当前状态、阶段任务、验收条件和代码入口，可在侧边栏打开并随开发更新。
 

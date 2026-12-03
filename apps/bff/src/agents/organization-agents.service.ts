@@ -1,3 +1,4 @@
+import type { OrganizationAgentProfile } from "@orbit/runtime-contracts";
 import { assertOrganizationAgentContext } from "./organization-agent-context.js";
 import { randomUUID } from "node:crypto";
 import { createContentHash, normalizeAgentConfiguration } from "@orbit/workflow-core";
@@ -24,9 +25,9 @@ function parse(value: unknown) {
 export class OrganizationAgentsService {
   constructor(private readonly profiles: AgentProfileRepository, private readonly versions: AgentVersionRepository,
     private readonly operations: OrganizationOperationsService, private readonly models: OrganizationModelConnectionsRepository, private readonly storage: SopDatabase, private readonly skills?: OrganizationSkillsService) {}
-  async list() { this.operations.require("agent.read"); return (await this.profiles.list()).slice(0, 100); }
+  async list(): Promise<OrganizationAgentProfile[]> { this.operations.require("agent.read"); return (await this.profiles.list()).slice(0, 100); }
   listVersions(id: string) { this.operations.require("agent.read"); return this.versions.list(id).slice(0, 100); }
-  async save(value: unknown, id?: string) {
+  async save(value: unknown, id?: string): Promise<OrganizationAgentProfile> {
     this.operations.require("agent.edit"); const input = parse(value); const identifier = id ?? randomUUID();
     this.models.forUse(input.modelReference);
     if (input.skillReferences !== undefined && !this.skills) throw new OrganizationSessionError(403, "AGENT_CAPABILITY_NOT_ISOLATED", "技能未启用。");
@@ -35,6 +36,8 @@ export class OrganizationAgentsService {
     if (id && (!Number.isSafeInteger(input.expectedRevision) || Number(input.expectedRevision) < 0) || !id && input.expectedRevision !== undefined) throw new OrganizationSessionError(400, "AGENT_INPUT_INVALID", "Agent revision 无效。");
     let saved!: ReturnType<typeof normalizeAgentProfile>;
     await this.profiles.update((profiles) => this.operations.mutate({ type: "agent", id: identifier }, id ? "agent.update" : "agent.create", () => {
+      this.models.forUse(input.modelReference);
+      this.skills?.assertUse(bindings);
       const current = profiles.find((profile) => profile.id === identifier);
       if (id && !current) throw new OrganizationSessionError(404, "AGENT_NOT_FOUND", "Agent 不存在。");
       if (current && current.revision !== input.expectedRevision) throw new OrganizationSessionError(409, "AGENT_REVISION_CONFLICT", "Agent 已变化，请重新读取。");

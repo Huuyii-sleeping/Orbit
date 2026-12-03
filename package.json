@@ -19,6 +19,7 @@
     "test:identity:capacity": "node scripts/run-keycloak-smoke.mjs --capacity",
     "test:models:openbao": "node scripts/run-openbao-smoke.mjs",
     "test:models:saas": "node scripts/run-openbao-smoke.mjs --identity",
+    "test:skills:browser": "node scripts/run-openbao-smoke.mjs --skills --skills-browser",
     "test:skills:saas": "node scripts/run-openbao-smoke.mjs --skills",
     "test:sessions:saas": "node scripts/run-openbao-smoke.mjs --chat",
     "dev:skill-registry": "pnpm --filter skill-registry dev",

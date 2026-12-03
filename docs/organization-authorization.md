@@ -200,3 +200,5 @@ agent.read/edit/publish 控制无工具 Agent 的配置与固定版本。editor/
 会话可见性在 BFF 和 Agent 每次访问时复查，SSE 同时绑定实际 OIDC 会话并持续检查共享状态。聊天启动、压缩和取消记录可信 actor 与幂等键摘要，消息正文和摘要不进入业务审计。默认 BFF_SAAS_CHAT_ACCESS 与 AGENT_SAAS_CHAT_ACCESS 均为 disabled，部署须显式启用。详见 [组织会话与 Memory](organization-sessions-and-memory.md)。
 
 M4 说明型技能增加 skill.read/edit/publish/use，权限矩阵、公共维护边界和固定绑定见 [说明型技能](organization-instruction-skills.md)。不授予脚本、文件或网络执行权限。
+
+组织说明型技能生命周期由 `skill.publish` 控制（publisher/admin），引用查询由 `skill.read` 控制。停用、恢复、撤回、正文回收使用最新 expectedRevision 并与成功审计同事务；公共记录不允许组织用户修改。内部会话 read 用途不加载技能正文，允许停用后的历史读取及取消；启动新推理必须经过 execute 用途并检查最新技能状态。

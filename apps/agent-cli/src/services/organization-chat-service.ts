@@ -32,7 +32,7 @@ export class OrganizationChatService {
   compact(sessionId: string, input: unknown) { return this.start(sessionId, command(input, "compact")); }
 
   private async start(sessionId: string, input: OrganizationChatCommand) {
-    const session = await this.options.access.get(sessionId);
+    const session = await this.options.access.get(sessionId, "execute");
     await this.recover(session);
     const sessionKey = this.store.key(sessionId); this.starting.set(sessionKey, (this.starting.get(sessionKey) ?? 0) + 1);
     try {
@@ -117,7 +117,7 @@ export class OrganizationChatService {
         await this.options.memory.createThread({ ...binding, id: run.sourceThreadId });
         const history = await this.messages(ownership); const thread = await this.options.memory.getThread(ownership);
         const summary = typeof thread?.metadata.contextSummary === "string" ? thread.metadata.contextSummary : "";
-        const latest = await this.options.access.get(session.id);
+        const latest = await this.options.access.get(session.id, "execute");
         let retained: MemoryMessage[] = [];
         let messages = history.map((message) => {
           if (message.role === "tool") throw new OrganizationChatError(403, "SESSION_CAPABILITY_NOT_ISOLATED");

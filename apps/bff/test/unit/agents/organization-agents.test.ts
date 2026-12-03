@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SopDatabase } from "../../../src/storage/sop-database.js";
 import { LocalStoreService } from "../../../src/storage/local-store.service.js";
 import { AgentProfileRepository } from "../../../src/agents/agent-profile.repository.js";
@@ -6,6 +6,7 @@ import { SqliteAgentVersionRepository } from "../../../src/agents/sqlite-agent-v
 import { OrganizationAgentsService } from "../../../src/agents/organization-agents.service.js";
 import { OrganizationModelConnectionsRepository } from "../../../src/models/organization-model-connections.repository.js";
 import { OrganizationSkillsService } from "../../../src/skills/organization-skills.service.js";
+import { OrganizationSkillLifecycleRepository } from "../../../src/skills/organization-skill-lifecycle.repository.js";
 import { OrganizationSkillsRepository } from "../../../src/skills/organization-skills.repository.js";
 import { OrganizationSessionsService } from "../../../src/sessions/organization-sessions.service.js";
 import { OrganizationSessionsRepository } from "../../../src/sessions/organization-sessions.repository.js";
@@ -25,11 +26,12 @@ function fixture() {
   const profiles = new AgentProfileRepository(new LocalStoreService({ filePath: "/unused-local-store.json" }), db);
   const versions = new SqliteAgentVersionRepository(db);
   const operations = new OrganizationOperationsService(db);
-  const skills = new OrganizationSkillsService(new OrganizationSkillsRepository(db), operations, true);
+  const skillRepository = new OrganizationSkillsRepository(db);
+  const skills = new OrganizationSkillsService(skillRepository, operations, true, new OrganizationSkillLifecycleRepository(db, skillRepository));
   const sessions = new OrganizationSessionsService(new OrganizationSessionsRepository(db), operations, versions, models, skills);
   const service = new OrganizationAgentsService(profiles, versions, operations, models, db, skills);
   const connection = as(["admin"], () => models.create({ name: "model", provider: "openai", modelId: "test", credential: { name: "primary", version: 1 } }));
-  return { service, models, connection, db, skills, sessions, input: { name: "assistant", instructions: "Answer briefly", modelReference: connection.reference } };
+  return { service, profiles, models, connection, db, skills, sessions, input: { name: "assistant", instructions: "Answer briefly", modelReference: connection.reference } };
 }
 describe("组织无工具 Agent 配置与发布", () => {
   it("组织技能哈希穿过草稿/发布/会话回调，升级不替换旧绑定且不授予工具权限", async () => {
@@ -53,6 +55,32 @@ describe("组织无工具 Agent 配置与发布", () => {
       expect(execution.instructions.join("\n")).toContain("ORIGINAL_GUIDE");
       expect(execution.instructions.join("\n")).not.toContain("UPDATED_GUIDE");
       expect(() => runWithServiceTenant({ issuer: "https://id.example", tenantId: "beta", subject: "alice" }, () => sessions.execution(session.id))).toThrow();
+    });
+  });
+  it("停用阻止新运行但历史授权仍可用，发布的异步窗口与保存写入前都复查技能状态", async () => {
+    const { service, skills, sessions, input, profiles } = fixture();
+    await as(["admin"], async () => {
+      const skill = skills.upload({ files: [
+        { path: "SKILL.md", content: "---\nname: guide\ndescription: Guide\n---\nBe clear." },
+        { path: "skill.json", content: JSON.stringify({ id: "guide", name: "Guide", version: "1.0.0" }) },
+      ] }); skills.publish(skill.reference, { packageSha256: skill.packageSha256 });
+      const profile = await service.save({ ...input, skillReferences: [skill.reference] });
+      const version = await service.publish(profile.id, { expectedRevision: 0 });
+      const session = sessions.create({ title: "chat", agentProfileId: profile.id, agentVersionId: version.id });
+      const pending = service.publish(profile.id, { expectedRevision: 0 });
+      const disabled = skills.transition(skill.reference, "disable", { expectedRevision: skills.get(skill.reference).revision });
+      await expect(pending).rejects.toMatchObject({ code: "SKILL_UNAVAILABLE_FOR_USE" });
+      expect(() => sessions.execution(session.id)).toThrowError(expect.objectContaining({ code: "SKILL_UNAVAILABLE_FOR_USE" }));
+      expect(sessions.execution(session.id, "read").id).toBe(session.id);
+      expect(() => sessions.create({ title: "blocked", agentProfileId: profile.id, agentVersionId: version.id })).toThrow();
+      skills.transition(skill.reference, "restore", { expectedRevision: disabled.revision });
+      const originalUpdate = profiles.update.bind(profiles);
+      const spy = vi.spyOn(profiles, "update").mockImplementationOnce(async (change) => {
+        skills.transition(skill.reference, "disable", { expectedRevision: skills.get(skill.reference).revision });
+        return originalUpdate(change);
+      });
+      await expect(service.save({ ...input, skillReferences: [skill.reference] })).rejects.toMatchObject({ code: "SKILL_UNAVAILABLE_FOR_USE" });
+      spy.mockRestore(); expect(await service.list()).toHaveLength(1);
     });
   });
   it("Agent 指令与技能分别合法但合计超出模型预算时，保存和发布均提前拒绝", async () => {
