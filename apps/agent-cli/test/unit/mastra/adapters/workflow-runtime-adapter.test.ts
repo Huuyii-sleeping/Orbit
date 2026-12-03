@@ -1665,12 +1665,9 @@ describe("mastra/adapters/workflow-runtime-adapter", () => {
   it("进程级 Adapter 重建后仍可查询持久化产品快照", async () => {
     const { port, root } = await fixture(true);
     const started = await port.start({ workflow: workflow("persisted"), mode: "draft" });
-    const deadline = Date.now() + 1_000;
-    let snapshot = await port.get(started.id);
-    while (snapshot?.status === "running" && Date.now() <= deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      snapshot = await port.get(started.id);
-    }
+    // 终态事件可先于快照落盘；正常停机等待执行和快照写入完成。
+    await port.beforeApplicationShutdown();
+    const snapshot = await port.get(started.id);
     expect(snapshot?.status).toBe("succeeded");
     await shutdownMastraRuntime({ root, persistenceEnabled: true });
 
