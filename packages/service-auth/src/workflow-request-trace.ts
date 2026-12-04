@@ -62,3 +62,29 @@ export function logWorkflowRunResult(runId: string, status: string, reason?: "ou
     console.info(JSON.stringify({ ...trace, runId, event: "workflow.result", at: new Date().toISOString(), status, reason }));
   }
 }
+
+/** 关联工作流的供应商调用，只记录系统 ID、状态、耗时与固定故障码。 */
+export function logWorkflowModelInvocation(input: {
+  runId: string;
+  invocationId: string;
+  outcome: "succeeded" | "failed" | "cancelled";
+  errorCode?: string;
+  upstreamStatus?: number;
+  usageKnown: boolean;
+  settlement: "recorded" | "failed";
+  durationMs: number;
+}): void {
+  const trace = traces.getStore();
+  if (trace?.service !== "agent" || !uuid.test(input.invocationId)) return;
+  const executionRunId = uuid.test(input.runId) ? input.runId : undefined;
+  const runId = trace.runId ?? executionRunId;
+  if (!runId) return;
+  console.info(JSON.stringify({
+    event: "workflow.model_invocation", at: new Date().toISOString(), service: trace.service,
+    requestId: trace.requestId, operation: trace.operation, runId,
+    executionRunId: executionRunId !== runId ? executionRunId : undefined,
+    invocationId: input.invocationId, outcome: input.outcome, errorCode: input.errorCode,
+    upstreamStatus: input.upstreamStatus, usageKnown: input.usageKnown, settlement: input.settlement,
+    durationMs: input.durationMs,
+  }));
+}

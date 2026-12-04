@@ -152,7 +152,7 @@ M4 执行沙箱暂缓。M5 单机运行历史与故障恢复已合入主线，�
 **为什么做：** 运行可靠不仅需要避免错误，还需要在错误发生后能发现、定位和恢复。
 
 - [x] 用 `requestId`、`runId` 关联工作流入口、BFF 到 Agent 的代理故障和 Agent 的运行结果。见 [工作流请求追踪](#工作流请求追踪)。
-- [ ] 补充模型供应商调用的关联日志。
+- [x] 关联组织工作流的模型供应商调用，包括供应商 HTTP 状态、耗时、调用结果、用量是否可知与结算结果。
 - [ ] 区分技术日志与业务审计，定义访问权限、保留期和删除规则。
 - [ ] 监控错误率、延迟、排队时间、运行成功率、调用用量和资源消耗。
 - [x] 区分 BFF 存活和 Agent 就绪，验证 Agent 退出、上游超时、计划停机和重启恢复。见 [服务探针](#服务探针)。
@@ -179,6 +179,8 @@ BFF 的 `GET /api/healthz` 返回 `200`，表示 BFF 进程能响应 HTTP。单�
 从工作流接口的响应头 `X-Request-Id` 取得请求 ID，在 BFF 和 Agent 的标准输出中搜索 JSON 日志的 `requestId`。BFF 为请求分配 ID，Agent 在验证服务凭据后接受 BFF 转发的 ID。可用 `runId` 查找同一次运行的启动、审批和取消等不同请求。
 
 `workflow.http` 记录 HTTP 状态、耗时和连接结果，`workflow.upstream_failure` 标记 BFF 到 Agent 的错误响应、超时、连接失败或取消。`workflow.result` 记录 Agent 落盘后的运行终态。日志字段限定为操作、状态、耗时、故障分类和相关 ID。审批正文、凭据、请求参数和异常原文留在日志之外。
+
+`workflow.model_invocation` 在组织工作流的模型调用取得用量预留后记录执行结果。按 `requestId` 或 `runId` 查询，并可用 `invocationId` 核对用量账本。供应商返回 `429` 时，`upstreamStatus` 会保留该状态。若供应商成功响应但用量结算失败，日志会同时记录 `outcome=succeeded` 和 `settlement=failed`，账本继续保留预留量。
 
 ## M7：上线验收与小范围试运行
 

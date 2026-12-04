@@ -6,4 +6,4 @@ export { SERVICE_TENANT_HEADER, runWithServiceTenant, currentServiceTenant, requ
 export type { ServiceTenantIdentity } from "./tenant-context.js";
 export { TENANT_WORKFLOW_QUOTAS, TenantQuotaError } from "./tenant-quota.js";
 export { traceWorkflowRequests, associateWorkflowRun, workflowTraceHeaders,
-  logWorkflowUpstreamFailure, logWorkflowRunResult } from "./workflow-request-trace.js";
+  logWorkflowUpstreamFailure, logWorkflowRunResult, logWorkflowModelInvocation } from "./workflow-request-trace.js";

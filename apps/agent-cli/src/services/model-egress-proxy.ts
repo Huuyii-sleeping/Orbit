@@ -16,6 +16,7 @@ export async function createModelEgressProxy(options: {
   const target = assertPublicModelURL(options.baseURL); const transport = options.transport ?? createPublicModelRequest();
   const capability = `/${randomBytes(32).toString("hex")}`;
   const requests = new Set<ClientRequest>(); let failure: ModelExecutionError | undefined; let accepted = false;
+  let upstreamStatus: number | undefined;
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -37,6 +38,7 @@ export async function createModelEgressProxy(options: {
       const response = once(upstream, "response") as Promise<[IncomingMessage]>;
       upstream.end(Buffer.concat(body));
       const [reply] = await response;
+      upstreamStatus = reply.statusCode;
       const contentType = reply.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
       if (reply.statusCode !== 200 || reply.headers["content-encoding"] && reply.headers["content-encoding"] !== "identity") {
         reply.destroy(); throw new ModelExecutionError("MODEL_UPSTREAM_ERROR");
@@ -67,5 +69,6 @@ export async function createModelEgressProxy(options: {
   const address = server.address();
   if (!address || typeof address === "string") throw new ModelExecutionError();
   return { baseURL: `http://127.0.0.1:${address.port}${capability}`, failure: () => failure,
+    upstreamStatus: () => upstreamStatus,
     close: async () => { options.signal.removeEventListener("abort", closeSockets); closeSockets(); await new Promise<void>((resolve) => server.close(() => resolve())); } };
 }
