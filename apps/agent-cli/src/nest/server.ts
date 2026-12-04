@@ -1,6 +1,6 @@
 import "reflect-metadata";
 import { EventEmitter } from "node:events";
-import { assertAgentServiceListenAddress, resolveAgentServiceToken, type AgentServiceAuthOptions } from "@orbit/service-auth";
+import { assertAgentServiceListenAddress, resolveAgentServiceToken, traceWorkflowRequests, type AgentServiceAuthOptions } from "@orbit/service-auth";
 import type { Server } from "node:http";
 import type { Mastra } from "@mastra/core/mastra";
 import { NestFactory } from "@nestjs/core";
@@ -124,6 +124,7 @@ export async function createNestAgentHttpServer(
     { logger: false, forceCloseConnections: mode === "saas" },
   );
   app.use(createAgentServiceAuthMiddleware(token));
+  app.use(traceWorkflowRequests("agent", !!token));
   app.use(tenantBoundary);
   app.use(traffic.middleware);
   app.useBodyParser("json", { limit: WORKFLOW_PAYLOAD_LIMITS.commandBytes, inflate: false });

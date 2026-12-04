@@ -7,7 +7,7 @@ import type { Express } from "express";
 import { AppModule, type AppModuleOptions } from "./app.module.js";
 import { applyHeaderSetters, writeJson, markSaasResponse } from "./http/http-utils.js";
 import { requestBodyError } from "./http/request-body-error.js";
-import { resolveAgentServiceToken } from "@orbit/service-auth";
+import { resolveAgentServiceToken, traceWorkflowRequests } from "@orbit/service-auth";
 import { createTenantHttpLimits } from "@orbit/service-auth/http";
 import { createIdentityHttp } from "./identity/identity-http.js";
 import { resolveIdentityConfig, type IdentityOptions } from "./identity/identity-config.js";
@@ -33,6 +33,7 @@ export async function createBffHttpServer(options: BffServerOptions): Promise<Se
       organizationChatEnabled: identityConfig.mode === "saas" && identityConfig.chatAccess === "restricted" }), { logger: ["error"] });
     // 公开最小能力，让 Web 在装配业务模块前决定登录与受限入口；不泄露 IdP 配置。
     const expressApp: Express = app.getHttpAdapter().getInstance();
+    app.use(traceWorkflowRequests("bff"));
     mountServiceProbes(expressApp, {
       agentProxy: app.get(AgentProxyService),
       saas: !!saas,
