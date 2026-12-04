@@ -1,0 +1,35 @@
+groups:
+  - name: orbit-service-probes
+    interval: 15s
+    rules:
+      - alert: OrbitBffUnavailable
+        expr: |
+          probe_success{job="orbit-service-probes",check="liveness"} == 0
+          and on (job, instance, check) up{job="orbit-service-probes",check="liveness"} == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Orbit BFF 存活检查持续失败"
+
+      - alert: OrbitBffNotReady
+        expr: |
+          probe_success{job="orbit-service-probes",check="readiness"} == 0
+          and on (job, instance, check) up{job="orbit-service-probes",check="readiness"} == 1
+          and on (job, instance) (
+            probe_success{job="orbit-service-probes",check="liveness"} == 1
+            and on (job, instance, check) up{job="orbit-service-probes",check="liveness"} == 1
+          )
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Orbit BFF 存活，但就绪检查持续失败"
+
+      - alert: OrbitProbeScrapeFailed
+        expr: up{job="orbit-service-probes"} == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus 无法采集 Orbit 探针结果"

@@ -1,0 +1,8 @@
+modules:
+  orbit_http:
+    prober: http
+    timeout: 3s
+    http:
+      method: GET
+      valid_status_codes: [200]
+      follow_redirects: false

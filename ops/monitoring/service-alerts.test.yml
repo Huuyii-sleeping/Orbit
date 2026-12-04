@@ -1,0 +1,71 @@
+rule_files:
+  - service-alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'up{job="orbit-service-probes",instance="orbit",check="liveness"}'
+        values: '1+0x20'
+      - series: 'up{job="orbit-service-probes",instance="orbit",check="readiness"}'
+        values: '1+0x20'
+      - series: 'probe_success{job="orbit-service-probes",instance="orbit",check="liveness"}'
+        values: '1+0x20'
+      - series: 'probe_success{job="orbit-service-probes",instance="orbit",check="readiness"}'
+        values: '1 0+0x8 1+0x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: OrbitBffNotReady
+        exp_alerts: []
+      - eval_time: 2m15s
+        alertname: OrbitBffNotReady
+        exp_alerts:
+          - exp_labels: {job: orbit-service-probes, instance: orbit, check: readiness, severity: warning}
+            exp_annotations: {summary: "Orbit BFF 存活，但就绪检查持续失败"}
+      - eval_time: 2m30s
+        alertname: OrbitBffNotReady
+        exp_alerts: []
+
+  - interval: 15s
+    input_series:
+      - series: 'up{job="orbit-service-probes",instance="orbit",check="liveness"}'
+        values: '1+0x12'
+      - series: 'up{job="orbit-service-probes",instance="orbit",check="readiness"}'
+        values: '1+0x12'
+      - series: 'probe_success{job="orbit-service-probes",instance="orbit",check="liveness"}'
+        values: '0+0x12'
+      - series: 'probe_success{job="orbit-service-probes",instance="orbit",check="readiness"}'
+        values: '0+0x12'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: OrbitBffUnavailable
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OrbitBffUnavailable
+        exp_alerts:
+          - exp_labels: {job: orbit-service-probes, instance: orbit, check: liveness, severity: critical}
+            exp_annotations: {summary: "Orbit BFF 存活检查持续失败"}
+      - eval_time: 2m
+        alertname: OrbitBffNotReady
+        exp_alerts: []
+
+  - interval: 15s
+    input_series:
+      - series: 'up{job="orbit-service-probes",instance="orbit",check="liveness"}'
+        values: '0+0x12'
+      - series: 'up{job="orbit-service-probes",instance="orbit",check="readiness"}'
+        values: '0+0x12'
+      - series: 'probe_success{job="orbit-service-probes",instance="orbit",check="liveness"}'
+        values: '0 _ _ _ _ _ _ _ _'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: OrbitBffUnavailable
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OrbitProbeScrapeFailed
+        exp_alerts:
+          - exp_labels: {job: orbit-service-probes, instance: orbit, check: liveness, severity: warning}
+            exp_annotations: {summary: "Prometheus 无法采集 Orbit 探针结果"}
+          - exp_labels: {job: orbit-service-probes, instance: orbit, check: readiness, severity: warning}
+            exp_annotations: {summary: "Prometheus 无法采集 Orbit 探针结果"}
