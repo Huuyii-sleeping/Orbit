@@ -1,6 +1,6 @@
 import { writeStreamChunk } from "../stream-utils.js";
 import { Injectable } from "@nestjs/common";
-import { resolveAgentServiceToken, resolveServiceEndpoint, currentServiceTenant, encodeServiceTenant,
+import { resolveAgentServiceToken, resolveServiceEndpoint, currentServiceTenant, encodeServiceTenant, workflowTraceHeaders, logWorkflowUpstreamFailure,
   SERVICE_TENANT_HEADER, type AgentServiceAuthOptions } from "@orbit/service-auth";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { errorPayload, applyCommonHeaders, writeJson, type JsonObject } from "../http/http-utils.js";
@@ -64,12 +64,15 @@ export class AgentProxyService {
       });
       const raw = await response.text();
       const body = raw.trim() ? (JSON.parse(raw) as unknown) : {};
+      if (response.status >= 400) logWorkflowUpstreamFailure(response.status, "response");
       const retryAfter = Number(response.headers.get("retry-after"));
       return { ok: true, status: response.status, body,
         ...((response.status === 429 || response.status === 503) && Number.isSafeInteger(retryAfter) && retryAfter > 0
           ? { retryAfterSeconds: Math.min(retryAfter, 3_600) } : {}),
       };
     } catch (error) {
+      logWorkflowUpstreamFailure(signal.aborted ? 504 : 502,
+        input.signal?.aborted ? "cancelled" : signal.aborted ? "timeout" : "connection");
       return {
         ok: false,
         status: signal.aborted ? 504 : 502,
@@ -280,7 +283,13 @@ export class AgentProxyService {
     try {
       const headers = new Headers(init.headers);
       for (const [name, value] of Object.entries(this.serviceHeaders())) headers.set(name, value);
-      return await this.fetchImpl(url, { ...init, headers, redirect: "error", signal: init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal });
+      const response = await this.fetchImpl(url, { ...init, headers, redirect: "error", signal: init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal });
+      if (response.status >= 400) logWorkflowUpstreamFailure(response.status, "response");
+      return response;
+    } catch (error) {
+      logWorkflowUpstreamFailure(controller.signal.aborted ? 504 : 502,
+        init.signal?.aborted ? "cancelled" : controller.signal.aborted ? "timeout" : "connection");
+      throw error;
     } finally { clearTimeout(timer); }
   }
 
@@ -288,6 +297,7 @@ export class AgentProxyService {
     const tenant = currentServiceTenant();
     if (tenant && !this.agentServiceToken) throw new Error("Tenant requests require Agent service credentials");
     return {
+      ...workflowTraceHeaders(),
       ...(this.agentServiceToken ? { Authorization: `Bearer ${this.agentServiceToken}` } : {}),
       ...(tenant ? { [SERVICE_TENANT_HEADER]: encodeServiceTenant(tenant) } : {}),
     };

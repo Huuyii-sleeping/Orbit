@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { currentServiceTenant, matchesServiceTenant, serviceTenantOwner } from "@orbit/service-auth";
+import { associateWorkflowRun, currentServiceTenant, logWorkflowRunResult, matchesServiceTenant, serviceTenantOwner } from "@orbit/service-auth";
 import {
   RuntimePortError,
   type CancelWorkflowRunCommand,
@@ -279,6 +279,7 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
       ...safeWorkflowRequestContext(command.requestContext),
       ...(record.agentDependencies?.length ? { __workflowAgentVersions: record.agentDependencies } : {}),
     });
+    associateWorkflowRun(productRunId);
     this.active.set(productRunId, { native, completion, cancelRequested: false });
     void completion.catch(() => undefined);
     return snapshot;
@@ -288,6 +289,7 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
     await this.cleanupExpiredTechnicalState();
     const record = await this.runs.get(runId);
     if (!record || !matchesServiceTenant(record.tenant)) return null;
+    associateWorkflowRun(record.snapshot.id);
     // 关闭执行开关后仍允许读取本组织历史；不因此恢复任何执行能力。
     if (record.tenant) assertTenantWorkflowIsolated(record.ir, true);
     const snapshot = await this.enrichWaitingSnapshot(record, record.snapshot);
@@ -522,6 +524,9 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
       for (const event of events) await this.journal.appendWorkflow(snapshot.id, event);
       const projected = await this.projectSnapshot(snapshot);
       await this.finishRecord(record, projected);
+      if (isTerminalWorkflowRunStatus(projected.status)) {
+        logWorkflowRunResult(projected.id, projected.status, projected.status === "failed" ? "execution_failed" : undefined);
+      }
       return projected;
     } catch (error) {
       if (!isWorkflowOutputLimitError(error)) throw error;
@@ -533,6 +538,7 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
     const failed = workflowOutputFailure(record.snapshot);
     await this.finishRecord(record, failed);
     await this.journal.appendWorkflow(failed.id, { type: "run.status", status: "failed", error: failed.error });
+    logWorkflowRunResult(failed.id, "failed", "output_limit");
     return failed;
   }
 

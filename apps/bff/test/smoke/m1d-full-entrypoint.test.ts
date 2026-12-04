@@ -4,8 +4,9 @@ import type { ChildProcess } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { builtinNodeRegistry } from "@orbit/workflow-core";
 import Database from "better-sqlite3";
 import { WorkflowSseDecoder } from "../../src/workflow-runs/sse-decoder.js";
@@ -18,14 +19,17 @@ const serviceToken = "m1d-full-entrypoint-service-token-0123456789";
 const servers: Server[] = [];
 const children: ChildProcess[] = [];
 const roots: string[] = [];
+const agentTraces: string[] = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const server of servers.splice(0).reverse()) {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
   await Promise.all(children.splice(0).map(stopAgent));
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  agentTraces.length = 0;
 });
 
 async function listen(server: Server, port = 0): Promise<string> {
@@ -36,6 +40,9 @@ async function listen(server: Server, port = 0): Promise<string> {
 async function startAgent(root: string, port = 0): Promise<string> {
   const { child, baseURL } = await startAgentProcess(root, serviceToken, port);
   children.push(child);
+  createInterface({ input: child.stdout! }).on("line", (line) => {
+    if (line.includes('"event":"workflow.')) agentTraces.push(line);
+  });
   return baseURL;
 }
 
@@ -79,6 +86,7 @@ async function expectStreamClosed(reader: ReadableStreamDefaultReader<Uint8Array
 
 describe("M1-D 完整认证到 Workflow Runtime 入口", () => {
   it("登录后创建并运行，跨组织拒绝，重启后由其他成员审批并回放 SSE", async () => {
+    const bffLog = vi.spyOn(console, "info").mockImplementation(() => {});
     const root = await mkdtemp(join(tmpdir(), "orbit-m1d-full-entrypoint-")); roots.push(root);
     const { publicKey, privateKey } = await generateKeyPair("RS256");
     const jwk = { ...await exportJWK(publicKey), kid: "m1d-key", use: "sig", alg: "RS256" };
@@ -161,10 +169,20 @@ describe("M1-D 完整认证到 Workflow Runtime 入口", () => {
     expect((await bobRequest(`/api/sops/${workflow.id}/versions/${version.id}`)).status).toBe(200);
     const startInput = { workflowId: workflow.id, mode: "production", versionId: version.id };
     expect((await bobRequest("/api/workflow-runs", { method: "POST", body: JSON.stringify(startInput) })).status).toBe(403);
+    const browserRequestId = randomUUID();
     const started = await aliceRequest("/api/workflow-runs", { method: "POST", body: JSON.stringify({ ...startInput, initiatedBy: "bob" }),
-      headers: { "x-orbit-tenant-context": "forged", "x-orbit-roles": "admin" } });
+      headers: { "x-orbit-tenant-context": "forged", "x-orbit-roles": "admin", "x-request-id": browserRequestId } });
     expect(started.status).toBe(201);
     const runId = (await started.json() as { data: { id: string } }).data.id;
+    const requestId = started.headers.get("x-request-id");
+    expect(requestId).toMatch(/^[a-f0-9-]{36}$/);
+    expect(requestId).not.toBe(browserRequestId);
+    expect(bffLog.mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual(expect.objectContaining({
+      service: "bff", event: "workflow.http", requestId, runId, operation: "start", status: 201,
+    }));
+    await expect.poll(() => agentTraces.map((line) => JSON.parse(line))).toContainEqual(expect.objectContaining({
+      service: "agent", event: "workflow.http", requestId, runId, operation: "start", status: 201,
+    }));
     let interruptId = "";
     await expect.poll(async () => {
       const response = await aliceRequest(`/api/workflow-runs/${runId}`);
@@ -204,6 +222,11 @@ describe("M1-D 完整认证到 Workflow Runtime 入口", () => {
     expect(lastEventId).toBeGreaterThan(0);
 
     await stopAgent(children[0]!);
+    const unavailable = await aliceRequest(`/api/workflow-runs/${runId}`);
+    expect(unavailable.status).toBe(502);
+    expect(bffLog.mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual(expect.objectContaining({
+      event: "workflow.upstream_failure", requestId: unavailable.headers.get("x-request-id"), runId, status: 502, failure: "connection",
+    }));
     expect(await startAgent(root, Number(new URL(agent).port))).toBe(agent);
     bff.closeAllConnections();
     await new Promise<void>((resolve) => bff.close(() => resolve()));
@@ -213,9 +236,19 @@ describe("M1-D 完整认证到 Workflow Runtime 入口", () => {
     const resumed = await bobRequest(`/api/workflow-runs/${runId}/resume`, { method: "POST", body: JSON.stringify(decision) });
     expect(resumed.status).toBe(200);
     expect(await resumed.json()).toMatchObject({ data: { status: "succeeded" } });
+    await expect.poll(() => agentTraces.map((line) => JSON.parse(line))).toContainEqual(expect.objectContaining({
+      service: "agent", event: "workflow.result", requestId: resumed.headers.get("x-request-id"), runId, status: "succeeded",
+    }));
     expect((await bobRequest(`/api/workflow-runs/${runId}/resume`, { method: "POST", body: JSON.stringify(decision) })).status).toBe(200);
     const conflict = await bobRequest(`/api/workflow-runs/${runId}/resume`, { method: "POST", body: JSON.stringify({ ...decision, action: "reject" }) });
     expect(conflict.status).toBe(409);
+    expect(bffLog.mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual(expect.objectContaining({
+      event: "workflow.upstream_failure", requestId: conflict.headers.get("x-request-id"), runId, status: 409, failure: "response",
+    }));
+    for (const value of ["private-decision-text", "bob-1", browserRequestId, serviceToken]) {
+      expect(JSON.stringify(bffLog.mock.calls)).not.toContain(value);
+      expect(agentTraces.join("\n")).not.toContain(value);
+    }
     const replay = await bobRequest(`/api/workflow-runs/${runId}/events`, { headers: { "Last-Event-ID": String(lastEventId) } });
     expect(replay.status).toBe(200);
     const replayText = await replay.text();
