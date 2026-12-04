@@ -2,7 +2,7 @@ import { Agent } from "@mastra/core/agent";
 import { ModelsDevGateway, getProviderConfig } from "@mastra/core/llm";
 import { noopLogger } from "@mastra/core/logger";
 import { ORGANIZATION_MODEL_LIMITS as limits, type AgentUsage, type OrganizationModelCompletion, type OrganizationModelConnectionRevision } from "@orbit/runtime-contracts";
-import { logWorkflowModelInvocation, requireServiceTenant } from "@orbit/service-auth";
+import { logWorkflowModelInvocation, recordOrganizationModelMetrics, requireServiceTenant } from "@orbit/service-auth";
 import type { LlmNodeConfig } from "@orbit/workflow-core";
 import type { MastraWorkflowAgentResolver } from "../workflows/agent-executor.js";
 import { ModelInvocationClient } from "../../services/model-invocation-client.js";
@@ -110,12 +110,14 @@ export class OrganizationWorkflowModelResolver implements MastraWorkflowAgentRes
     } catch {
       throw new ModelExecutionError("MODEL_USAGE_UNAVAILABLE");
     } finally {
+      const durationMs = performance.now() - startedAt;
+      recordOrganizationModelMetrics(report.outcome, settlement, durationMs, report.inputTokens, report.outputTokens);
       const errorCode = report.errorCode && invocationFailureCodes.has(report.errorCode)
         ? report.errorCode : failure ? "MODEL_UPSTREAM_ERROR" : undefined;
       logWorkflowModelInvocation({
         runId: input.runId, invocationId: invocation.id, outcome: report.outcome, errorCode,
         upstreamStatus: proxy?.upstreamStatus(), usageKnown: report.inputTokens !== undefined,
-        settlement, durationMs: Math.round(performance.now() - startedAt),
+        settlement, durationMs: Math.round(durationMs),
       });
     }
     if (failure) throw failure;

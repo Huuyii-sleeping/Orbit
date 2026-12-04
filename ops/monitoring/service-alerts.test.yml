@@ -69,3 +69,21 @@ tests:
             exp_annotations: {summary: "Prometheus 无法采集 Orbit 探针结果"}
           - exp_labels: {job: orbit-service-probes, instance: orbit, check: readiness, severity: warning}
             exp_annotations: {summary: "Prometheus 无法采集 Orbit 探针结果"}
+
+  - interval: 15s
+    input_series:
+      - series: 'orbit_workflow_http_requests_total{instance="orbit",service="bff",operation="start",outcome="2xx"}'
+        values: '0+9x48'
+      - series: 'orbit_workflow_http_requests_total{instance="orbit",service="bff",operation="start",outcome="5xx"}'
+        values: '0+2x48'
+      - series: 'orbit_workflow_http_requests_total{instance="low-traffic",service="bff",operation="start",outcome="5xx"}'
+        values: '0+0.1x48'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: OrbitWorkflowHttpErrors
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OrbitWorkflowHttpErrors
+        exp_alerts:
+          - exp_labels: {instance: orbit, service: bff, severity: warning}
+            exp_annotations: {summary: "Orbit 工作流 API 错误率持续升高"}

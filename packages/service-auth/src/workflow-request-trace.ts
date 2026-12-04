@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { recordWorkflowHttp } from "./workflow-metrics.js";
 
 const requestIdHeader = "x-request-id";
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -26,11 +27,14 @@ export function traceWorkflowRequests(service: Trace["service"], trustRequestId 
 
     res.setHeader(requestIdHeader, requestId);
     res.once("close", () => {
+      const status = res.headersSent ? res.statusCode : undefined;
+      const durationMs = performance.now() - start;
+      recordWorkflowHttp(service, operation, status, res.writableFinished, durationMs);
       console.info(JSON.stringify({
         ...trace, event: "workflow.http", at: new Date().toISOString(),
-        status: res.headersSent ? res.statusCode : undefined,
+        status,
         outcome: res.writableFinished ? "complete" : "disconnected",
-        durationMs: Math.round(performance.now() - start),
+        durationMs: Math.round(durationMs),
       }));
     });
     traces.run(trace, next);

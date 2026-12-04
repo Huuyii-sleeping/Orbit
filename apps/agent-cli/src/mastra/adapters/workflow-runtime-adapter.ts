@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { associateWorkflowRun, currentServiceTenant, logWorkflowRunResult, matchesServiceTenant, serviceTenantOwner } from "@orbit/service-auth";
+import { associateWorkflowRun, currentServiceTenant, logWorkflowRunResult, matchesServiceTenant, recordWorkflowCompletion, serviceTenantOwner } from "@orbit/service-auth";
 import {
   RuntimePortError,
   type CancelWorkflowRunCommand,
@@ -544,6 +544,9 @@ export class MastraWorkflowRuntimeAdapter implements WorkflowRuntimePort {
 
   private async finishRecord(record: StoredMastraWorkflowRun, snapshot: WorkflowRunSnapshot): Promise<void> {
     await this.runs.update({ ...record, snapshot });
+    if (!isTerminalWorkflowRunStatus(record.snapshot.status) && isTerminalWorkflowRunStatus(snapshot.status)) {
+      recordWorkflowCompletion(snapshot.status, snapshot.startedAt === undefined ? undefined : snapshot.startedAt - snapshot.createdAt);
+    }
   }
 
   private async projectSnapshot(snapshot: WorkflowRunSnapshot): Promise<WorkflowRunSnapshot> {

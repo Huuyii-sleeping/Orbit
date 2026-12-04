@@ -18,6 +18,7 @@
     "test:identity:browser": "node scripts/run-keycloak-smoke.mjs --browser",
     "test:identity:capacity": "node scripts/run-keycloak-smoke.mjs --capacity",
     "test:models:openbao": "node scripts/run-openbao-smoke.mjs",
+    "test:recovery:openbao": "pnpm --filter @orbit/service-auth build && node scripts/run-openbao-recovery-smoke.mjs",
     "test:models:saas": "node scripts/run-openbao-smoke.mjs --identity",
     "test:skills:browser": "node scripts/run-openbao-smoke.mjs --skills --skills-browser",
     "test:skills:saas": "node scripts/run-openbao-smoke.mjs --skills",

@@ -3,7 +3,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { associateWorkflowRun, runWithServiceTenant, traceWorkflowRequests } from "@orbit/service-auth";
+import { associateWorkflowRun, createWorkflowMetricsMiddleware, runWithServiceTenant, traceWorkflowRequests } from "@orbit/service-auth";
 import type { WorkflowIRNode } from "@orbit/workflow-core";
 import type { OrganizationModelConnectionRevision } from "@orbit/runtime-contracts";
 import { OrganizationWorkflowModelResolver } from "../../src/mastra/models/organization-model-resolver.js";
@@ -63,17 +63,19 @@ describe("组织模型：真实 Mastra/SDK → 按次出口代理 → 协议服�
     const { execute, upstream, control } = await fixture();
     const runId = randomUUID();
     const requestId = randomUUID();
+    const metricsToken = randomUUID();
     const logger = vi.spyOn(console, "info").mockImplementation(() => {});
     const sdkErrors = vi.spyOn(console, "error").mockImplementation(() => {});
     cleanup.push(async () => { logger.mockRestore(); sdkErrors.mockRestore(); });
     const trace = traceWorkflowRequests("agent", true);
-    const server = createServer((req, res) => trace(req, res, () => {
+    const metrics = createWorkflowMetricsMiddleware({ ORBIT_METRICS_TOKEN: metricsToken });
+    const server = createServer((req, res) => metrics(req, res, () => trace(req, res, () => {
       associateWorkflowRun(runId);
       void execute(undefined, "private-prompt-2026", runId).then(
         () => { res.end(); },
         () => { res.writeHead(502).end(); },
       );
-    }));
+    })));
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     cleanup.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
@@ -100,6 +102,12 @@ describe("组织模型：真实 Mastra/SDK → 按次出口代理 → 协议服�
       expect(lines.join("\n")).not.toContain(secret);
     }
     expect(sdkErrors).not.toHaveBeenCalled();
+    const response = await fetch(new URL("/internal/metrics", url), { headers: { Authorization: `Bearer ${metricsToken}` } });
+    expect(response.status).toBe(200);
+    const exposition = await response.text();
+    expect(exposition).toContain('orbit_model_invocations_total{outcome="succeeded",settlement="failed",usage="known"}');
+    expect(exposition).toContain('orbit_model_tokens_total{direction="output"}');
+    expect(exposition).not.toContain(runId);
   });
   it("供应商不返回用量时保留 unknown，不把 SDK 聚合的空用量记成零", async () => {
     const { execute, control } = await fixture("openai-compatible", undefined, true);

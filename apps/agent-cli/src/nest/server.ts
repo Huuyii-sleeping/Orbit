@@ -1,6 +1,6 @@
 import "reflect-metadata";
 import { EventEmitter } from "node:events";
-import { assertAgentServiceListenAddress, resolveAgentServiceToken, traceWorkflowRequests, type AgentServiceAuthOptions } from "@orbit/service-auth";
+import { assertAgentServiceListenAddress, createWorkflowMetricsMiddleware, resolveAgentServiceToken, traceWorkflowRequests, type AgentServiceAuthOptions } from "@orbit/service-auth";
 import type { Server } from "node:http";
 import type { Mastra } from "@mastra/core/mastra";
 import { NestFactory } from "@nestjs/core";
@@ -95,6 +95,7 @@ export async function createNestAgentHttpServer(
 ): Promise<AgentServerLike> {
   // 生产缺少凭据时必须先失败，不能先初始化数据库或 Runtime。
   const token = resolveAgentServiceToken(options);
+  const metrics = createWorkflowMetricsMiddleware();
   const mode = resolveAgentDeploymentMode(options.mode);
   const tenantBoundary = createAgentTenantMiddleware(mode, token);
   const sharedRuntime = options.mastra
@@ -123,6 +124,7 @@ export async function createNestAgentHttpServer(
     AgentAppModule.register({ service, mastra, cleanupMastra }),
     { logger: false, forceCloseConnections: mode === "saas" },
   );
+  app.use(metrics);
   app.use(createAgentServiceAuthMiddleware(token));
   app.use(traceWorkflowRequests("agent", !!token));
   app.use(tenantBoundary);

@@ -1,0 +1,12 @@
+# 将本文件的 job 合并到 prometheus.yml 的 scrape_configs。
+scrape_configs:
+  - job_name: orbit-workflow-metrics
+    scrape_interval: 15s
+    metrics_path: /internal/metrics
+    authorization:
+      credentials_file: /run/orbit-secrets/metrics-token
+    static_configs:
+      - targets: ['127.0.0.1:3182']
+        labels: {component: bff}
+      - targets: ['127.0.0.1:3181']
+        labels: {component: agent}

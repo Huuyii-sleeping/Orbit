@@ -33,3 +33,16 @@ groups:
           severity: warning
         annotations:
           summary: "Prometheus 无法采集 Orbit 探针结果"
+
+      - alert: OrbitWorkflowHttpErrors
+        expr: |
+          sum by (instance, service) (increase(orbit_workflow_http_requests_total{service="bff",outcome="5xx"}[5m])) >= 5
+          and on (instance, service) (
+            sum by (instance, service) (rate(orbit_workflow_http_requests_total{service="bff",outcome="5xx"}[5m]))
+            / sum by (instance, service) (rate(orbit_workflow_http_requests_total{service="bff"}[5m])) >= 0.1
+          )
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Orbit 工作流 API 错误率持续升高"
