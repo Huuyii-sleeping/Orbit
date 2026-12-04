@@ -1,7 +1,9 @@
-import { request } from "node:http";
+import { createServer, request } from "node:http";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { runWithServiceTenant } from "@orbit/service-auth";
+import { associateWorkflowRun, runWithServiceTenant, traceWorkflowRequests } from "@orbit/service-auth";
 import type { WorkflowIRNode } from "@orbit/workflow-core";
 import type { OrganizationModelConnectionRevision } from "@orbit/runtime-contracts";
 import { OrganizationWorkflowModelResolver } from "../../src/mastra/models/organization-model-resolver.js";
@@ -26,8 +28,8 @@ async function fixture(provider: OrganizationModelConnectionRevision["provider"]
       request: (url, options) => request(new URL(`${url.pathname}${url.search}`, upstream.baseUrl), options), close: () => {},
     } }) });
   const deltas: string[] = [];
-  const execute = (signal = new AbortController().signal, prompt = "Return JSON") => runWithServiceTenant(tenant, () => resolver.stream({
-    workflowId: "workflow", runId: "run", node, prompt, signal, requestContext: {}, onDelta: (delta) => deltas.push(delta),
+  const execute = (signal = new AbortController().signal, prompt = "Return JSON", runId = "run") => runWithServiceTenant(tenant, () => resolver.stream({
+    workflowId: "workflow", runId, node, prompt, signal, requestContext: {}, onDelta: (delta) => deltas.push(delta),
   }));
   return { upstream, connection, control, keys, resolver, execute, deltas };
 }
@@ -56,6 +58,48 @@ describe("组织模型：真实 Mastra/SDK → 按次出口代理 → 协议服�
     expect(control.complete).toHaveBeenLastCalledWith(expect.any(String), { outcome: "failed", errorCode: "MODEL_UPSTREAM_ERROR" });
     upstream.state.statusCode = 200; control.complete.mockRejectedValueOnce(new Error("private-control-body"));
     await expect(execute()).rejects.toMatchObject({ code: "MODEL_USAGE_UNAVAILABLE" });
+  });
+  it("以同一请求和运行 ID 记录真实供应商状态与结算结果", async () => {
+    const { execute, upstream, control } = await fixture();
+    const runId = randomUUID();
+    const requestId = randomUUID();
+    const logger = vi.spyOn(console, "info").mockImplementation(() => {});
+    const sdkErrors = vi.spyOn(console, "error").mockImplementation(() => {});
+    cleanup.push(async () => { logger.mockRestore(); sdkErrors.mockRestore(); });
+    const trace = traceWorkflowRequests("agent", true);
+    const server = createServer((req, res) => trace(req, res, () => {
+      associateWorkflowRun(runId);
+      void execute(undefined, "private-prompt-2026", runId).then(
+        () => { res.end(); },
+        () => { res.writeHead(502).end(); },
+      );
+    }));
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    cleanup.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/workflow-runs`;
+    const send = () => fetch(url, { method: "POST", headers: { "x-request-id": requestId } });
+
+    upstream.state.statusCode = 429;
+    expect((await send()).status).toBe(502);
+    upstream.state.statusCode = 200;
+    control.complete.mockRejectedValueOnce(new Error("private-control-body"));
+    expect((await send()).status).toBe(502);
+    expect((await send()).status).toBe(200);
+
+    const lines = logger.mock.calls.flatMap(([line]) =>
+      typeof line === "string" && line.includes('"event":"workflow.model_invocation"') ? [line] : []);
+    expect(lines.map((line) => JSON.parse(line))).toEqual([
+      expect.objectContaining({ requestId, runId, invocationId: expect.any(String), upstreamStatus: 429,
+        outcome: "failed", errorCode: "MODEL_UPSTREAM_ERROR", settlement: "recorded", durationMs: expect.any(Number) }),
+      expect.objectContaining({ requestId, runId, upstreamStatus: 200, outcome: "succeeded", settlement: "failed" }),
+      expect.objectContaining({ requestId, runId, upstreamStatus: 200, outcome: "succeeded", settlement: "recorded",
+        usageKnown: true }),
+    ]);
+    for (const secret of ["private-prompt-2026", "private-control-body", "organization-private-key", "models.example", reference]) {
+      expect(lines.join("\n")).not.toContain(secret);
+    }
+    expect(sdkErrors).not.toHaveBeenCalled();
   });
   it("供应商不返回用量时保留 unknown，不把 SDK 聚合的空用量记成零", async () => {
     const { execute, control } = await fixture("openai-compatible", undefined, true);
