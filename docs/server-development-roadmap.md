@@ -156,6 +156,7 @@ M4 执行沙箱暂缓。M5 单机运行历史与故障恢复已合入主线，�
 - [ ] 区分技术日志与业务审计，定义访问权限、保留期和删除规则。
 - [ ] 监控错误率、延迟、排队时间、运行成功率、调用用量和资源消耗。
 - [x] 区分 BFF 存活和 Agent 就绪，验证 Agent 退出、上游超时、计划停机和重启恢复。见 [服务探针](#服务探针)。
+- [x] 提供单机 Prometheus 探针采集和告警规则，覆盖 BFF 不可达、BFF 存活但未就绪及采集失败。见 [单机探针告警](#单机探针告警)。
 - [ ] 接入目标环境的关键依赖告警，并确认告警接收人和处理责任。
 - [ ] 建立组织级 API、运行、模型与存储限额，测试并发下的公平性。
 - [ ] 制定备份、迁移、回滚和密钥轮换流程，定期做恢复演练；覆盖 M2 OpenBao 持久化、Agent 自动认证续期/再认证、Token sink 轮换与凭据恢复。
@@ -173,6 +174,26 @@ BFF 的 `GET /api/healthz` 返回 `200`，表示 BFF 进程能响应 HTTP。单�
 `GET /api/readyz` 在本地工作台或启用受限 SaaS 工作流时，通过内部服务凭据读取 Agent 的 `GET /ready`。Agent 停机、连接失败或 2 秒内未返回就绪结果时，BFF 返回 `503`。仅开放 SaaS 身份时，就绪探针只确认 BFF 能服务。部署侧单独验证 IdP 登录、数据库读写和模型凭据。
 
 若 BFF 存活返回 `200` 而就绪返回 `503`，在内部网络核对 Agent 进程、服务地址与两端服务凭据，并查看 Agent 启动或停机日志。恢复后重新请求 `/api/readyz`，确认返回 `200` 再恢复工作流流量。
+
+### 单机探针告警
+
+使用 Prometheus 与 Blackbox Exporter，每 15 秒采集两个探针，记录 `probe_success` 和 `probe_duration_seconds`。配置示例假定监控和 BFF 同机，且使用同一网络命名空间。容器部署时，将探针 URL 改为 Exporter 可访问的 BFF 地址，并将采集地址改为 Prometheus 可访问的 Exporter 地址。Exporter 的 `/probe` 只在监控网络开放。两条探针共享同一个部署的 `instance` 标签，每个部署使用独立标签值。[采集配置](../ops/monitoring/prometheus.yml) · [探针配置](../ops/monitoring/blackbox.yml)
+
+| 告警 | 初始阈值 | 排查入口 |
+| --- | --- | --- |
+| `OrbitBffUnavailable` | 存活探针连续失败 1 分钟 | 排查 BFF 进程、监听地址、代理和到 BFF 的网络。 |
+| `OrbitBffNotReady` | BFF 存活且就绪探针连续失败 2 分钟 | 排查 Agent 进程、就绪状态、服务地址和凭据。 |
+| `OrbitProbeScrapeFailed` | Prometheus 连续 1 分钟无法采集 | 排查 Exporter、采集地址和到 Exporter 的网络。 |
+
+目标环境由值班负责人确认告警阈值与通知接收人。使用 Alertmanager 时，在 Prometheus 的 `alerting.alertmanagers[].static_configs[].targets` 填写实例地址，再触发一次故障验证通知抵达和恢复通知。规则测试覆盖阈值前后、恢复和 BFF 不可达时避免重复上报就绪故障。[告警规则](../ops/monitoring/service-alerts.yml) · [规则测试](../ops/monitoring/service-alerts.test.yml)
+
+在仓库根目录验证配置和规则。
+
+```sh
+promtool check config ops/monitoring/prometheus.yml
+promtool test rules ops/monitoring/service-alerts.test.yml
+blackbox_exporter --config.file=ops/monitoring/blackbox.yml --config.check
+```
 
 ### 工作流请求追踪
 
