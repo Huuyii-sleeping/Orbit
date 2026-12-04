@@ -18,7 +18,7 @@ M1 尚有真实目标部署验收未完成。这是对外开放前的条件，�
 | [M3](#m3session-与-memory-隔离) | Agent 聊天、会话、消息和记忆 | 服务端与本机真实服务验收通过，页面与目标部署待验收 | 在权限范围内聊天、查询历史和使用 Memory |
 | [M4](#m4技能文件与工具执行隔离) | 私有技能、文件、工具和执行环境 | 说明型技能、管理入口与平台治理本机验收通过；运行文件、沙箱与工具执行待定 | 使用本组织授权的技能和工具完成任务 |
 | [M5](#m5长任务故障恢复与扩容) | 长任务治理、任务接管与扩容 | 单机恢复通过本机验收，目标环境与多 Worker 待验证 | 在约定故障范围内恢复任务，并按实际负载扩容 |
-| [M6](#m6可观测性限额与运维) | 监控、告警、审计、配额与恢复演练 | 随各阶段持续补充 | 遇到故障可定位、可恢复，组织资源有明确上限 |
+| [M6](#m6可观测性限额与运维) | 监控、告警、审计、配额与恢复演练 | 单机实现和隔离演练通过，目标环境待验收 | 遇到故障可定位、可恢复，组织资源有明确上限 |
 | [M7](#m7上线验收与小范围试运行) | 真实部署、故障演练和试运行 | 待实施 | 在已验收范围内向首批组织提供服务 |
 
 M4 执行沙箱暂缓。M5 单机运行历史与故障恢复已合入主线，后续进入 M7 试运行。M1 的部署收尾与 M6 的运维能力贯穿其中，基础设施选择由实际负载和部署需求决定。
@@ -147,22 +147,63 @@ M4 执行沙箱暂缓。M5 单机运行历史与故障恢复已合入主线，�
 
 ## M6：可观测性、限额与运维
 
-**状态：持续建设；日志、审计和部分配额已有实现，运维整体验收未完成。**
+**单机实现和隔离演练通过。** 目标环境还需验收告警通知、日志与审计保留策略，以及实际数据量下的 RPO、RTO 和恢复。 [运维手册](single-host-operations.md)
 
 **为什么做：** 运行可靠不仅需要避免错误，还需要在错误发生后能发现、定位和恢复。
 
-- [ ] 用 requestId、runId 关联 BFF、Agent 和上游调用，日志按需记录租户信息并脱敏。
-- [ ] 区分技术日志与业务审计，定义访问权限、保留期和删除规则。
-- [ ] 监控错误率、延迟、排队时间、运行成功率、调用用量和资源消耗。
-- [ ] 区分存活与就绪检查，配置关键依赖告警、处理手册和责任边界。
-- [ ] 建立组织级 API、运行、模型与存储限额，测试并发下的公平性。
-- [ ] 制定备份、迁移、回滚和密钥轮换流程，定期做恢复演练；覆盖 M2 OpenBao 持久化、Agent 自动认证续期/再认证、Token sink 轮换与凭据恢复。
+- [x] 用 `requestId`、`runId` 关联工作流入口、BFF 到 Agent 的代理故障和 Agent 的运行结果。见 [工作流请求追踪](#工作流请求追踪)。
+- [x] 关联组织工作流的模型供应商调用，包括供应商 HTTP 状态、耗时、调用结果、用量是否可知与结算结果。
+- [x] 明确单机技术日志与业务审计的访问、保留和轮换安排。目标环境仍需配置日志轮换并确认业务审计保留期。
+- [x] 导出工作流请求错误率所需计数、延迟分布、运行结果、模型用量、CPU 和内存。当前单机即时准入，以启动延迟观察接收至执行的耗时。
+- [x] 区分 BFF 存活和 Agent 就绪，验证 Agent 退出、上游超时、计划停机和重启恢复。见 [服务探针](#服务探针)。
+- [x] 提供单机 Prometheus 探针采集和告警规则，覆盖 BFF 不可达、BFF 存活但未就绪及采集失败。见 [单机探针告警](#单机探针告警)。
+- [x] 隔离环境验证 Prometheus 到 Alertmanager 的触发和恢复通知。
+- [ ] 接入目标环境的关键依赖告警，并确认告警接收人和处理责任。
+- [x] 验证现有组织级 API、运行、模型和技能存储限额及并发保护。[配额规则与回归](organization-resource-quotas.md)
+- [x] 提供单机备份、升级回滚与凭据轮换手册。完成隔离环境 SQLite、会话、Runtime 以及 OpenBao 文件后端恢复和 Token sink 轮换演练。[单机运维与恢复演练](single-host-operations.md)
 - [ ] 确定可接受的数据损失 RPO 和恢复时间 RTO，以演练结果验证；覆盖产品库、会话、Runtime 状态和凭据引用的一致恢复。
-- [ ] 已定位并修复 Runtime 初始化触发器使用额外连接导致的正常停机警告；外部多连接下的 `SQLITE_BUSY`、整套备份及故障恢复仍需继续验收。
+- [x] 修复 Runtime 初始化触发器使用额外连接导致的正常停机警告。
+- [ ] 目标环境复验外部多连接下的 `SQLITE_BUSY` 和故障恢复。
 
 **验收：** 能从一次请求定位到执行失败原因；单租户高负载不会耗尽共享资源；备份可恢复且符合目标。
 
 **交付：** 可运营、可维护的服务。这些任务从 M1 开始随功能持续落地。
+
+### 服务探针
+
+BFF 的 `GET /api/healthz` 返回 `200`，表示 BFF 进程能响应 HTTP。单机部署可把它用于判断 BFF 是否需要重启。
+
+`GET /api/readyz` 在本地工作台或启用受限 SaaS 工作流时，通过内部服务凭据读取 Agent 的 `GET /ready`。Agent 停机、连接失败或 2 秒内未返回就绪结果时，BFF 返回 `503`。仅开放 SaaS 身份时，就绪探针只确认 BFF 能服务。部署侧单独验证 IdP 登录、数据库读写和模型凭据。
+
+若 BFF 存活返回 `200` 而就绪返回 `503`，在内部网络核对 Agent 进程、服务地址与两端服务凭据，并查看 Agent 启动或停机日志。恢复后重新请求 `/api/readyz`，确认返回 `200` 再恢复工作流流量。
+
+### 单机探针告警
+
+使用 Prometheus 与 Blackbox Exporter，每 15 秒采集两个探针，记录 `probe_success` 和 `probe_duration_seconds`。配置示例假定监控和 BFF 同机，且使用同一网络命名空间。容器部署时，将探针 URL 改为 Exporter 可访问的 BFF 地址，并将采集地址改为 Prometheus 可访问的 Exporter 地址。Exporter 的 `/probe` 只在监控网络开放。两条探针共享同一个部署的 `instance` 标签，每个部署使用独立标签值。[采集配置](../ops/monitoring/prometheus.yml) · [探针配置](../ops/monitoring/blackbox.yml)
+
+| 告警 | 初始阈值 | 排查入口 |
+| --- | --- | --- |
+| `OrbitBffUnavailable` | 存活探针连续失败 1 分钟 | 排查 BFF 进程、监听地址、代理和到 BFF 的网络。 |
+| `OrbitBffNotReady` | BFF 存活且就绪探针连续失败 2 分钟 | 排查 Agent 进程、就绪状态、服务地址和凭据。 |
+| `OrbitProbeScrapeFailed` | Prometheus 连续 1 分钟无法采集 | 排查 Exporter、采集地址和到 Exporter 的网络。 |
+
+目标环境由值班负责人确认告警阈值与通知接收人。使用 Alertmanager 时，在 Prometheus 的 `alerting.alertmanagers[].static_configs[].targets` 填写实例地址，再触发一次故障验证通知抵达和恢复通知。规则测试覆盖阈值前后、恢复和 BFF 不可达时避免重复上报就绪故障。[告警规则](../ops/monitoring/service-alerts.yml) · [规则测试](../ops/monitoring/service-alerts.test.yml)
+
+在仓库根目录验证配置和规则。
+
+```sh
+promtool check config ops/monitoring/prometheus.yml
+promtool test rules ops/monitoring/service-alerts.test.yml
+blackbox_exporter --config.file=ops/monitoring/blackbox.yml --config.check
+```
+
+### 工作流请求追踪
+
+从工作流接口的响应头 `X-Request-Id` 取得请求 ID，在 BFF 和 Agent 的标准输出中搜索 JSON 日志的 `requestId`。BFF 为请求分配 ID，Agent 在验证服务凭据后接受 BFF 转发的 ID。可用 `runId` 查找同一次运行的启动、审批和取消等不同请求。
+
+`workflow.http` 记录 HTTP 状态、耗时和连接结果，`workflow.upstream_failure` 标记 BFF 到 Agent 的错误响应、超时、连接失败或取消。`workflow.result` 记录 Agent 落盘后的运行终态。日志字段限定为操作、状态、耗时、故障分类和相关 ID。审批正文、凭据、请求参数和异常原文留在日志之外。
+
+`workflow.model_invocation` 在组织工作流的模型调用取得用量预留后记录执行结果。按 `requestId` 或 `runId` 查询，并可用 `invocationId` 核对用量账本。供应商返回 `429` 时，`upstreamStatus` 会保留该状态。若供应商成功响应但用量结算失败，日志会同时记录 `outcome=succeeded` 和 `settlement=failed`，账本继续保留预留量。
 
 ## M7：上线验收与小范围试运行
 

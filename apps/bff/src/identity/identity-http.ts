@@ -91,10 +91,6 @@ export function createIdentityHttp(config: Extract<IdentityConfig, { mode: "saas
   const boundary = (req: Request, res: Response, next: NextFunction) => {
     const url = new URL(req.originalUrl, config.baseURL);
     const route = `${req.method} ${url.pathname}`;
-    if (route === "GET /api/healthz") {
-      writeJson(res, 200, { ok: true });
-      return;
-    }
     const request = req as AuthenticatedRequest;
     const identity = request.orbit_session?.orbitIdentity;
     if (!req.oidc.isAuthenticated() || !identity || !identity.organizations.some((org) => org.id === identity.selectedTenantId)) {

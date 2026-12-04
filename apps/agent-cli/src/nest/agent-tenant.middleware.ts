@@ -21,7 +21,7 @@ export function createAgentTenantMiddleware(mode: AgentDeploymentMode, token: st
     const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
     const headers = req.headersDistinct[SERVICE_TENANT_HEADER];
     if (!headers && mode === "local") { next(); return; }
-    if (!headers && req.method === "GET" && pathname === "/health") { next(); return; }
+    if (!headers && req.method === "GET" && (pathname === "/health" || pathname === "/ready")) { next(); return; }
     if (!token || !headers || headers.length !== 1) {
       writeJson(res, 401, { ok: false, error: { code: "AGENT_TENANT_REQUIRED", message: "Trusted tenant identity is required" } });
       return;

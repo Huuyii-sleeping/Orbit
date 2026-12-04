@@ -23,7 +23,20 @@ jobs:
       - run: pnpm --filter agent-bff test
       - run: pnpm --filter skill-registry test
       - run: pnpm --filter agent-cli test:workflow
+      - run: pnpm --filter agent-cli exec vitest run test/smoke/organization-model-runtime.test.ts --no-cache
+      - run: pnpm test:recovery:openbao
       - run: pnpm --filter agent-cli test:daemon
       - run: pnpm --filter agent-cli exec vitest run test/unit/entrypoints/server.test.ts test/unit/entrypoints/daemon.test.ts test/unit/service-api test/unit/mastra/storage test/unit/mastra/adapters/agent-runtime-adapter.test.ts test/smoke/nest-host-compatibility.test.ts --no-cache
       - run: pnpm check:workflow-boundaries
       - run: pnpm check:structure
+  monitoring:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate probe configuration and alerts
+        run: |
+          docker run --rm --entrypoint /bin/promtool -v "$PWD/ops/monitoring:/etc/orbit:ro" quay.io/prometheus/prometheus:v3.5.0 check config /etc/orbit/prometheus.yml
+          docker run --rm --entrypoint /bin/promtool -v "$PWD/ops/monitoring:/etc/orbit:ro" quay.io/prometheus/prometheus:v3.5.0 check config --syntax-only /etc/orbit/workflow-metrics.yml
+          docker run --rm --entrypoint /bin/promtool -v "$PWD/ops/monitoring:/etc/orbit:ro" quay.io/prometheus/prometheus:v3.5.0 test rules /etc/orbit/service-alerts.test.yml
+          docker run --rm -v "$PWD/ops/monitoring:/etc/orbit:ro" prom/blackbox-exporter:v0.27.0 --config.file=/etc/orbit/blackbox.yml --config.check

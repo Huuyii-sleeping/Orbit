@@ -1,0 +1,21 @@
+# 单主机示例。若监控与 BFF 位于不同网络命名空间，替换下面的两个探针 URL。
+rule_files:
+  - service-alerts.yml
+
+scrape_configs:
+  - job_name: orbit-service-probes
+    scrape_interval: 15s
+    scrape_timeout: 5s
+    metrics_path: /probe
+    params:
+      module: [orbit_http]
+    static_configs:
+      - targets: ['http://127.0.0.1:3182/api/healthz']
+        labels: {instance: orbit, check: liveness}
+      - targets: ['http://127.0.0.1:3182/api/readyz']
+        labels: {instance: orbit, check: readiness}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - target_label: __address__
+        replacement: '127.0.0.1:9115'

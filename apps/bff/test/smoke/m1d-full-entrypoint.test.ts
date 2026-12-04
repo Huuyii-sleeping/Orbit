@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { ChildProcess } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { builtinNodeRegistry } from "@orbit/workflow-core";
 import Database from "better-sqlite3";
 import { WorkflowSseDecoder } from "../../src/workflow-runs/sse-decoder.js";
@@ -18,14 +19,18 @@ const serviceToken = "m1d-full-entrypoint-service-token-0123456789";
 const servers: Server[] = [];
 const children: ChildProcess[] = [];
 const roots: string[] = [];
+const agentTraces: string[] = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   for (const server of servers.splice(0).reverse()) {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
   await Promise.all(children.splice(0).map(stopAgent));
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  agentTraces.length = 0;
 });
 
 async function listen(server: Server, port = 0): Promise<string> {
@@ -36,6 +41,9 @@ async function listen(server: Server, port = 0): Promise<string> {
 async function startAgent(root: string, port = 0): Promise<string> {
   const { child, baseURL } = await startAgentProcess(root, serviceToken, port);
   children.push(child);
+  createInterface({ input: child.stdout! }).on("line", (line) => {
+    if (line.includes('"event":"workflow.')) agentTraces.push(line);
+  });
   return baseURL;
 }
 
@@ -79,6 +87,9 @@ async function expectStreamClosed(reader: ReadableStreamDefaultReader<Uint8Array
 
 describe("M1-D 完整认证到 Workflow Runtime 入口", () => {
   it("登录后创建并运行，跨组织拒绝，重启后由其他成员审批并回放 SSE", async () => {
+    const bffLog = vi.spyOn(console, "info").mockImplementation(() => {});
+    const metricsToken = randomUUID();
+    vi.stubEnv("ORBIT_METRICS_TOKEN", metricsToken);
     const root = await mkdtemp(join(tmpdir(), "orbit-m1d-full-entrypoint-")); roots.push(root);
     const { publicKey, privateKey } = await generateKeyPair("RS256");
     const jwk = { ...await exportJWK(publicKey), kid: "m1d-key", use: "sig", alg: "RS256" };
@@ -119,16 +130,18 @@ describe("M1-D 完整认证到 Workflow Runtime 入口", () => {
     });
     const codes = new Map<string, { challenge: string; nonce: string }>();
     issuer = await listen(provider);
-    const agent = await startAgent(root);
+    const agentRoot = join(root, "agent");
+    await mkdir(agentRoot, { mode: 0o700 });
+    const agent = await startAgent(agentRoot);
     const probe = createServer();
     const bffURL = await listen(probe);
     const bffPort = Number(new URL(bffURL).port);
     await new Promise<void>((resolve) => probe.close(() => resolve()));
     servers.splice(servers.indexOf(probe), 1);
-    const startBff = async () => {
+    const startBff = async (dataRoot = root) => {
       const server = await createBffHttpServer({
-      agentBaseUrl: agent, agentServiceToken: serviceToken, filePath: join(root, "business.json"), skillDataRoot: join(root, "skills"), sopDataRoot: join(root, "sops"),
-      identity: { mode: "saas", baseURL: bffURL, issuerBaseURL: issuer, jwksURL: `${issuer}/jwks`, clientID: "orbit-web", clientSecret: "client-secret", sessionSecret: "b".repeat(64), sessionStorePath: join(root, "sessions.sqlite"), workflowAccess: "restricted" },
+      agentBaseUrl: agent, agentServiceToken: serviceToken, filePath: join(dataRoot, "business.json"), skillDataRoot: join(dataRoot, "skills"), sopDataRoot: join(dataRoot, "sops"),
+      identity: { mode: "saas", baseURL: bffURL, issuerBaseURL: issuer, jwksURL: `${issuer}/jwks`, clientID: "orbit-web", clientSecret: "client-secret", sessionSecret: "b".repeat(64), sessionStorePath: join(dataRoot, "sessions.sqlite"), workflowAccess: "restricted" },
       });
       await listen(server, bffPort);
       return server;
@@ -141,6 +154,7 @@ describe("M1-D 完整认证到 Workflow Runtime 入口", () => {
       headers: { Cookie: jar.header(), Connection: "close", ...(init.method && init.method !== "GET" ? { Origin: bffURL, "Content-Type": "application/json" } : {}), ...init.headers },
     });
     const aliceRequest = request(alice);
+    expect((await aliceRequest("/api/profile")).status).toBe(200);
     const workflow = approvalWorkflow();
     expect((await fetch(`${bffURL}/api/sops`)).status).toBe(401);
     expect((await aliceRequest("/api/sops", { method: "POST", body: JSON.stringify({ draft: workflow }), headers: { Origin: "https://evil.example" } })).status).toBe(403);
@@ -161,10 +175,20 @@ describe("M1-D 完整认证到 Workflow Runtime 入口", () => {
     expect((await bobRequest(`/api/sops/${workflow.id}/versions/${version.id}`)).status).toBe(200);
     const startInput = { workflowId: workflow.id, mode: "production", versionId: version.id };
     expect((await bobRequest("/api/workflow-runs", { method: "POST", body: JSON.stringify(startInput) })).status).toBe(403);
+    const browserRequestId = randomUUID();
     const started = await aliceRequest("/api/workflow-runs", { method: "POST", body: JSON.stringify({ ...startInput, initiatedBy: "bob" }),
-      headers: { "x-orbit-tenant-context": "forged", "x-orbit-roles": "admin" } });
+      headers: { "x-orbit-tenant-context": "forged", "x-orbit-roles": "admin", "x-request-id": browserRequestId } });
     expect(started.status).toBe(201);
     const runId = (await started.json() as { data: { id: string } }).data.id;
+    const requestId = started.headers.get("x-request-id");
+    expect(requestId).toMatch(/^[a-f0-9-]{36}$/);
+    expect(requestId).not.toBe(browserRequestId);
+    expect(bffLog.mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual(expect.objectContaining({
+      service: "bff", event: "workflow.http", requestId, runId, operation: "start", status: 201,
+    }));
+    await expect.poll(() => agentTraces.map((line) => JSON.parse(line))).toContainEqual(expect.objectContaining({
+      service: "agent", event: "workflow.http", requestId, runId, operation: "start", status: 201,
+    }));
     let interruptId = "";
     await expect.poll(async () => {
       const response = await aliceRequest(`/api/workflow-runs/${runId}`);
@@ -204,24 +228,68 @@ describe("M1-D 完整认证到 Workflow Runtime 入口", () => {
     expect(lastEventId).toBeGreaterThan(0);
 
     await stopAgent(children[0]!);
-    expect(await startAgent(root, Number(new URL(agent).port))).toBe(agent);
+    const unavailable = await aliceRequest(`/api/workflow-runs/${runId}`);
+    expect(unavailable.status).toBe(502);
+    expect(bffLog.mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual(expect.objectContaining({
+      event: "workflow.upstream_failure", requestId: unavailable.headers.get("x-request-id"), runId, status: 502, failure: "connection",
+    }));
     bff.closeAllConnections();
     await new Promise<void>((resolve) => bff.close(() => resolve()));
     servers.splice(servers.indexOf(bff), 1);
-    bff = await startBff();
-    await expect.poll(async () => (await bobRequest(`/api/workflow-runs/${runId}`)).status, { timeout: 5_000 }).toBe(200);
+    // 在服务停写后备份至独立目录，再从备份恢复至全新目录。
+    const backupRoot = await mkdtemp(join(tmpdir(), "orbit-recovery-backup-")); roots.push(backupRoot);
+    const restoredRoot = await mkdtemp(join(tmpdir(), "orbit-recovery-copy-")); roots.push(restoredRoot);
+    const recoveryStart = performance.now();
+    await cp(agentRoot, join(backupRoot, "agent"), { recursive: true });
+    await mkdir(join(backupRoot, "sops"));
+    for (const file of ["sops/workflows.sqlite", "business.json.sqlite", "sessions.sqlite"]) {
+      const source = new Database(join(root, file), { readonly: true, fileMustExist: true });
+      try { await source.backup(join(backupRoot, file)); }
+      finally { source.close(); }
+    }
+    await cp(backupRoot, restoredRoot, { recursive: true });
+    expect(await startAgent(join(restoredRoot, "agent"), Number(new URL(agent).port))).toBe(agent);
+    bff = await startBff(restoredRoot);
+    await expect.poll(async () => (await bobRequest(`/api/workflow-runs/${runId}`)).json(), { timeout: 5_000 })
+      .toMatchObject({ data: { id: runId, status: "waiting" } });
+    const recoveryMs = Math.round(performance.now() - recoveryStart);
+    expect(recoveryMs).toBeLessThan(20_000);
+    console.log(`BFF and Agent restore with existing session: ${recoveryMs} ms`);
     const resumed = await bobRequest(`/api/workflow-runs/${runId}/resume`, { method: "POST", body: JSON.stringify(decision) });
     expect(resumed.status).toBe(200);
     expect(await resumed.json()).toMatchObject({ data: { status: "succeeded" } });
+    await expect.poll(() => agentTraces.map((line) => JSON.parse(line))).toContainEqual(expect.objectContaining({
+      service: "agent", event: "workflow.result", requestId: resumed.headers.get("x-request-id"), runId, status: "succeeded",
+    }));
     expect((await bobRequest(`/api/workflow-runs/${runId}/resume`, { method: "POST", body: JSON.stringify(decision) })).status).toBe(200);
     const conflict = await bobRequest(`/api/workflow-runs/${runId}/resume`, { method: "POST", body: JSON.stringify({ ...decision, action: "reject" }) });
     expect(conflict.status).toBe(409);
+    expect(bffLog.mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual(expect.objectContaining({
+      event: "workflow.upstream_failure", requestId: conflict.headers.get("x-request-id"), runId, status: 409, failure: "response",
+    }));
+    for (const value of ["private-decision-text", "bob-1", browserRequestId, serviceToken]) {
+      expect(JSON.stringify(bffLog.mock.calls)).not.toContain(value);
+      expect(agentTraces.join("\n")).not.toContain(value);
+    }
     const replay = await bobRequest(`/api/workflow-runs/${runId}/events`, { headers: { "Last-Event-ID": String(lastEventId) } });
     expect(replay.status).toBe(200);
     const replayText = await replay.text();
     const replayEvents = replayText.split("\n\n").filter(Boolean).map(WorkflowSseDecoder.runtimeEvent).filter((event) => event !== undefined);
     expect(replayEvents.every((event) => event.id > lastEventId)).toBe(true);
     expect(replayText).toContain('"status":"succeeded"');
+    for (const base of [bffURL, agent]) {
+      expect((await fetch(`${base}/internal/metrics`)).status).toBe(401);
+      expect((await fetch(`${base}/internal/metrics`, { headers: { Authorization: `Bearer ${serviceToken}` } })).status).toBe(401);
+      const response = await fetch(`${base}/internal/metrics`, { headers: { Authorization: `Bearer ${metricsToken}` } });
+      expect(response.status).toBe(200);
+      const metrics = await response.text();
+      expect(metrics).toContain("orbit_workflow_http_requests_total{");
+      expect(metrics).toContain("orbit_workflow_http_duration_seconds_bucket{");
+      expect(metrics).toContain("orbit_process_resident_memory_bytes ");
+      if (base === agent) expect(metrics).toContain('orbit_workflow_runs_total{outcome="succeeded"} 1');
+      expect(metrics).not.toContain(runId);
+      expect(metrics).not.toContain("org-a");
+    }
 
     state.subject = "mallory"; state.roles = { "org-a": ["viewer"], "org-b": ["admin"] };
     const mallory = await login(bffURL);
@@ -276,7 +344,7 @@ describe("M1-D 完整认证到 Workflow Runtime 入口", () => {
     await expect.poll(async () => (await request(carol)(`/api/workflow-runs/${thirdId}`)).json())
       .toMatchObject({ data: { status: "waiting" } });
 
-    const database = new Database(join(root, "sops", "workflows.sqlite"), { readonly: true });
+    const database = new Database(join(restoredRoot, "sops", "workflows.sqlite"), { readonly: true });
     try {
       expect(database.prepare("select issuer, tenant_id, initiated_by from workflow_runs where id = ?").get(runId)).toEqual({ issuer, tenant_id: "org-a", initiated_by: "alice" });
       const audits = database.prepare("select subject, action, detail_json from organization_audit_events where phase = 'succeeded'").all();

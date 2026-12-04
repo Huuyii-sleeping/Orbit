@@ -1,6 +1,6 @@
 import "reflect-metadata";
 import { EventEmitter } from "node:events";
-import { assertAgentServiceListenAddress, resolveAgentServiceToken, type AgentServiceAuthOptions } from "@orbit/service-auth";
+import { assertAgentServiceListenAddress, createWorkflowMetricsMiddleware, resolveAgentServiceToken, traceWorkflowRequests, type AgentServiceAuthOptions } from "@orbit/service-auth";
 import type { Server } from "node:http";
 import type { Mastra } from "@mastra/core/mastra";
 import { NestFactory } from "@nestjs/core";
@@ -63,7 +63,7 @@ class NestAgentServer extends EventEmitter implements AgentServerLike {
     if (!this.closing) {
       this.closing = (async () => {
         await this.listening;
-        this.orbitShutdown.closeSseClients();
+        this.orbitShutdown.beforeApplicationShutdown();
         await this.app.close();
         this.emit("close");
       })();
@@ -95,6 +95,7 @@ export async function createNestAgentHttpServer(
 ): Promise<AgentServerLike> {
   // 生产缺少凭据时必须先失败，不能先初始化数据库或 Runtime。
   const token = resolveAgentServiceToken(options);
+  const metrics = createWorkflowMetricsMiddleware();
   const mode = resolveAgentDeploymentMode(options.mode);
   const tenantBoundary = createAgentTenantMiddleware(mode, token);
   const sharedRuntime = options.mastra
@@ -123,7 +124,9 @@ export async function createNestAgentHttpServer(
     AgentAppModule.register({ service, mastra, cleanupMastra }),
     { logger: false, forceCloseConnections: mode === "saas" },
   );
+  app.use(metrics);
   app.use(createAgentServiceAuthMiddleware(token));
+  app.use(traceWorkflowRequests("agent", !!token));
   app.use(tenantBoundary);
   app.use(traffic.middleware);
   app.useBodyParser("json", { limit: WORKFLOW_PAYLOAD_LIMITS.commandBytes, inflate: false });

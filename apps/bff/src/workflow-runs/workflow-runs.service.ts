@@ -1,6 +1,7 @@
 import { assertOrganizationWorkflowModels } from "../models/workflow-model-references.js";
 import { OrganizationModelConnectionsRepository } from "../models/organization-model-connections.repository.js";
 import type { BrowserWorkflowRun, BrowserWorkflowRunPage } from "@orbit/runtime-contracts";
+import { associateWorkflowRun } from "@orbit/service-auth";
 import { parseWorkflowRunPagination, workflowRunActivityCursor } from "./workflow-run-pagination.js";
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -151,14 +152,18 @@ export class WorkflowRunsService {
         ...(runId ? { run_id: runId } : {}),
       };
       assertWorkflowJsonBudget(command, WORKFLOW_PAYLOAD_LIMITS.commandBytes);
-      if (runId) this.runs.saveRun({ id: runId, workflowId, mode: input.mode, status: "queued",
-        createdAt: Date.now(), inputs: {}, nodeRuns: {} }, actor?.subject);
+      if (runId) {
+        this.runs.saveRun({ id: runId, workflowId, mode: input.mode, status: "queued",
+          createdAt: Date.now(), inputs: {}, nodeRuns: {} }, actor?.subject);
+        associateWorkflowRun(runId);
+      }
       let rejected = false;
       try {
         const result = await this.agent.startWorkflowRun(command);
         rejected = startRejection(result);
         if (runId && rejected) this.runs.discardQueued(runId);
         const run = runFrom(result, { id: runId, workflowId });
+        associateWorkflowRun(run.id);
         if (runId && !isTerminalWorkflowRunStatus(run.status)) this.runs.confirmQueued(run);
         else {
           const definition: WorkflowDraft = isWorkflowDraft(workflow) ? workflow : {
@@ -282,6 +287,7 @@ export class WorkflowRunsService {
       } };
     }
     const run = runFrom(response, { id: runId, workflowId: projected?.workflowId });
+    associateWorkflowRun(run.id);
     this.runs.saveRun(run);
     return { ...run, initiatedBy: this.runs.getInitiator(runId) };
   }
@@ -417,6 +423,7 @@ export class WorkflowRunsService {
     if (!run) {
       throw new WorkflowRunControlError(404, "WORKFLOW_RUN_NOT_FOUND", `Workflow run ${runId} 不存在。`);
     }
+    associateWorkflowRun(run.id);
     return run;
   }
 
