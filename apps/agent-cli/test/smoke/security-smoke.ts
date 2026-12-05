@@ -1,7 +1,7 @@
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import * as process from "node:process";
-import { resetCliPermissionModeForTest, setCliPermissionMode } from "../../src/cli/permissions.js";
+import { getToolPermissionMode, setToolPermissionMode } from "../../src/tools/security/permission-mode.js";
 import { runBaseToolByName } from "../../src/tools/base.js";
 
 function assert(condition: unknown, message: string): void {
@@ -34,9 +34,10 @@ async function main(): Promise<void> {
     "critical command should return SECURITY_POLICY_DENY",
   );
 
-  setCliPermissionMode("plan");
+  const previousMode = getToolPermissionMode();
+  setToolPermissionMode("plan");
   const planBlockedRaw = await runBaseToolByName("bash", JSON.stringify({ command: "touch blocked.txt" }));
-  resetCliPermissionModeForTest();
+  setToolPermissionMode(previousMode);
   const planBlocked = asJson(planBlockedRaw);
   assert(planBlocked.ok === false, "plan mode should block bash before sandbox");
   assert(

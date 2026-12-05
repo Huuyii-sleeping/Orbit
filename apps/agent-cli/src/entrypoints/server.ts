@@ -14,7 +14,7 @@ import { isLocalPersistenceEnabled } from "../config/runtime-config.js";
 import { acquireRuntimeDirectoryLock } from "../mastra/storage/runtime-directory-lock.js";
 import { shutdownMastraRuntime } from "../mastra/instance/factory.js";
 
-/** CLI/daemon 宿主真正需要的最小 HTTP server 生命周期接口。 */
+/** Agent HTTP 服务的最小生命周期接口。 */
 export type AgentServerLike = {
   once(event: "error", listener: (error: Error) => void): unknown;
   once(event: "close", listener: () => void): unknown;
@@ -30,7 +30,7 @@ export type RunServerOptions = AgentServiceAuthOptions & {
   mode?: AgentDeploymentMode;
   /** 监听 IP；缺省只监听本机。 */
   bindAddress?: string;
-  /** daemon 自己处理进程信号时关闭 Nest 的重复处理。 */
+  /** 由外部宿主管理进程信号时可关闭 Nest 的信号处理。 */
   enableShutdownHooks?: boolean;
   service?: AgentService;
   host?: AgentHost;

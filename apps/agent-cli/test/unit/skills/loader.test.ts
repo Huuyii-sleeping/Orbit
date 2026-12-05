@@ -316,7 +316,7 @@ describe("skills/loader", () => {
 
     const [appsSkill, globalSkill] = listSkills({ roots: [root] });
 
-    expect(skillMatchesPaths(appsSkill!, ["apps/agent-cli/src/main.ts"])).toBe(true);
+    expect(skillMatchesPaths(appsSkill!, ["apps/agent-cli/src/entrypoints/server.ts"])).toBe(true);
     expect(skillMatchesPaths(appsSkill!, ["src/index.ts"])).toBe(true);
     expect(skillMatchesPaths(appsSkill!, ["README.md"])).toBe(true);
     expect(skillMatchesPaths(appsSkill!, ["docs/index.md"])).toBe(false);
@@ -336,7 +336,7 @@ describe("skills/loader", () => {
     expect(toPromptSkillCatalogBlocks(summaries).join("\n")).toContain("global");
     expect(toPromptSkillCatalogBlocks(summaries).join("\n")).not.toContain("apps");
     expect(activateConditionalSkillsForPaths(summaries, ["docs/index.md"]).map((skill) => skill.name)).toEqual([]);
-    expect(activateConditionalSkillsForPaths(summaries, ["apps/agent-cli/src/main.ts"]).map((skill) => skill.name)).toEqual([
+    expect(activateConditionalSkillsForPaths(summaries, ["apps/agent-cli/src/entrypoints/server.ts"]).map((skill) => skill.name)).toEqual([
       "apps",
     ]);
   });

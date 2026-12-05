@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -473,6 +476,32 @@ afterEach(async () => {
 });
 
 describe("bff server", () => {
+  it("产品 CLI 创建 Web 可见的 Agent，绑定会话并通过 BFF 发送消息", async () => {
+    const agent = await startMockAgent();
+    const baseUrl = await startBff(agent.baseUrl);
+    const entry = fileURLToPath(new URL("../../../orbit-cli/src/main.js", import.meta.url));
+    const exec = promisify(execFile);
+    const orbit = async (...args: string[]) => {
+      const { stdout } = await exec(process.execPath, [entry, ...args, "--url", baseUrl]);
+      return JSON.parse(stdout);
+    };
+    const draftFile = join(tempDirs.at(-1)!, "agent.json");
+    await writeFile(draftFile, JSON.stringify({ name: "终端助手", systemPrompt: "总结用户提供的文本。", skills: [] }));
+    const { agent: profile } = await orbit("agent", "create", "--file", draftFile);
+    await expect(requestJson(`${baseUrl}/api/agents`)).resolves.toMatchObject({
+      body: { agents: expect.arrayContaining([expect.objectContaining({ id: profile.id, name: "终端助手" })]) },
+    });
+
+    expect(await orbit("session", "new", "--agent", profile.id)).toMatchObject({ session: { id: "s2" } });
+    expect(agent.seen).toContainEqual(expect.objectContaining({
+      method: "POST", pathname: "/sessions", body: { agent: { id: profile.id, name: "终端助手", skills: [] } },
+    }));
+    expect(await orbit("session", "send", "s1", "你好，Orbit")).toMatchObject({ assistant: "reply" });
+    expect(agent.seen).toContainEqual(expect.objectContaining({
+      method: "POST", pathname: "/chat", body: expect.objectContaining({ session_id: "s1", message: "你好，Orbit" }),
+    }));
+  });
+
   it("forwards health, session, message, audit, and security APIs to the agent service", async () => {
     const agent = await startMockAgent();
     const bffBaseUrl = await startBff(agent.baseUrl);

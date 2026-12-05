@@ -53,33 +53,33 @@ export async function buildDeliveryPlan(ctx: DeliveryContext): Promise<DeliveryS
     },
     {
       stage: "regression",
-      command: ["pnpm", "--filter", "agent-cli", "test:regression"],
+      command: ["pnpm", "--filter", "agent-runtime", "test:regression"],
       condition: () => touchesAgentCli && hasCliRegression,
-      skippedReason: "agent-cli regression is not applicable for current changes",
+      skippedReason: "agent-runtime regression is not applicable for current changes",
     },
     {
       stage: "observability",
-      command: ["pnpm", "--filter", "agent-cli", "test:observability"],
+      command: ["pnpm", "--filter", "agent-runtime", "test:observability"],
       condition: () => touchesAgentCli && hasCliObservability,
-      skippedReason: "agent-cli observability smoke is not applicable for current changes",
+      skippedReason: "agent-runtime observability smoke is not applicable for current changes",
     },
     {
       stage: "hooks",
-      command: ["pnpm", "--filter", "agent-cli", "test:hooks"],
+      command: ["pnpm", "--filter", "agent-runtime", "test:hooks"],
       condition: () => touchesAgentCli && hasCliHooks,
-      skippedReason: "agent-cli hooks smoke is not applicable for current changes",
+      skippedReason: "agent-runtime hooks smoke is not applicable for current changes",
     },
     {
       stage: "recovery",
-      command: ["pnpm", "--filter", "agent-cli", "test:recovery"],
+      command: ["pnpm", "--filter", "agent-runtime", "test:recovery"],
       condition: () => touchesAgentCli && hasCliRecovery,
-      skippedReason: "agent-cli recovery smoke is not applicable for current changes",
+      skippedReason: "agent-runtime recovery smoke is not applicable for current changes",
     },
     {
       stage: "scheduler",
-      command: ["pnpm", "--filter", "agent-cli", "test:scheduler"],
+      command: ["pnpm", "--filter", "agent-runtime", "test:scheduler"],
       condition: () => touchesAgentCli && hasCliScheduler,
-      skippedReason: "agent-cli scheduler smoke is not applicable for current changes",
+      skippedReason: "agent-runtime scheduler smoke is not applicable for current changes",
     },
   ];
 }

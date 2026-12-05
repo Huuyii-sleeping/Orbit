@@ -7,15 +7,15 @@ pnpm build
 pnpm test
 pnpm check:workflow-boundaries
 pnpm check:structure
-pnpm --filter agent-cli lint
+pnpm --filter agent-runtime lint
 ```
 
 涉及运行链路时，再执行相应 smoke，例如：
 
 ```bash
-pnpm --filter agent-cli test:workflow
-pnpm --filter agent-cli test:service-api
-pnpm --filter agent-cli test:daemon
+pnpm --filter agent-runtime test:workflow
+pnpm --filter agent-runtime test:service-api
+pnpm --filter agent-runtime test:mcp
 ```
 
 `pnpm release:check` 保留完整 Agent 专项检查；此命令会清理 Agent 工作目录中的运行数据，只在独立验证环境使用。

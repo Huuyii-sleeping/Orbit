@@ -73,11 +73,11 @@ describe("delivery plan", () => {
         ["pnpm", "lint"],
         ["pnpm", "test"],
         ["pnpm", "build"],
-        ["pnpm", "--filter", "agent-cli", "test:regression"],
-        ["pnpm", "--filter", "agent-cli", "test:observability"],
-        ["pnpm", "--filter", "agent-cli", "test:hooks"],
-        ["pnpm", "--filter", "agent-cli", "test:recovery"],
-        ["pnpm", "--filter", "agent-cli", "test:scheduler"],
+        ["pnpm", "--filter", "agent-runtime", "test:regression"],
+        ["pnpm", "--filter", "agent-runtime", "test:observability"],
+        ["pnpm", "--filter", "agent-runtime", "test:hooks"],
+        ["pnpm", "--filter", "agent-runtime", "test:recovery"],
+        ["pnpm", "--filter", "agent-runtime", "test:scheduler"],
       ]);
       expect(docsPlan.slice(3).map((item) => item.condition?.({ changedPaths: ["README.md"] }))).toEqual([
         false,

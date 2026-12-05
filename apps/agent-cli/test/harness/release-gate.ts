@@ -49,7 +49,6 @@ export function getReleaseGateStages(): ReleaseGateStage[] {
     appScriptStage("delivery-smoke", "test:delivery"),
     appScriptStage("model-policy-smoke", "test:model-policy"),
     appScriptStage("service-api-smoke", "test:service-api"),
-    appScriptStage("daemon-smoke", "test:daemon"),
     appScriptStage("regression-smoke", "test:regression"),
     appScriptStage("hooks-smoke", "test:hooks"),
     appScriptStage("recovery-smoke", "test:recovery"),

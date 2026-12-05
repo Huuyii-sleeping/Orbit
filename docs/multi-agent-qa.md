@@ -64,8 +64,8 @@
 
 ```bash
 pnpm build
-pnpm --filter agent-cli exec vitest run test/smoke/multi-agent-matrix.test.ts --no-cache --maxWorkers=1 --minWorkers=1
-pnpm --filter agent-cli exec vitest run --no-cache --maxWorkers=2 --minWorkers=1
+pnpm --filter agent-runtime exec vitest run test/smoke/multi-agent-matrix.test.ts --no-cache --maxWorkers=1 --minWorkers=1
+pnpm --filter agent-runtime exec vitest run --no-cache --maxWorkers=2 --minWorkers=1
 pnpm --filter agent-bff test
 pnpm --filter agent-web-console test
 pnpm --filter @orbit/workflow-core test
@@ -89,11 +89,11 @@ git diff --check
 
 ```bash
 pnpm build
-pnpm --filter agent-cli test
+pnpm --filter agent-runtime test
 pnpm --filter agent-bff test
 pnpm --filter agent-web-console test
 pnpm --filter @orbit/workflow-core test
-pnpm --filter agent-cli exec vitest run test/smoke/mastra-only-release-window.test.ts test/smoke/multi-agent-matrix.test.ts --no-cache --maxWorkers=4 --minWorkers=1
+pnpm --filter agent-runtime exec vitest run test/smoke/mastra-only-release-window.test.ts test/smoke/multi-agent-matrix.test.ts --no-cache --maxWorkers=4 --minWorkers=1
 pnpm check:structure
 pnpm check:workflow-boundaries
 git diff --check
@@ -160,12 +160,12 @@ git diff --check
 
 ```bash
 pnpm build
-pnpm --filter agent-cli test
+pnpm --filter agent-runtime test
 pnpm --filter agent-bff test
 pnpm --filter agent-web-console test
 pnpm --filter @orbit/workflow-core test
 pnpm --filter @orbit/runtime-contracts test
-pnpm --filter agent-cli exec vitest run test/smoke/collaboration-agent-acceptance.test.ts test/smoke/multi-agent-matrix.test.ts --no-cache --maxWorkers=2 --minWorkers=1
+pnpm --filter agent-runtime exec vitest run test/smoke/collaboration-agent-acceptance.test.ts test/smoke/multi-agent-matrix.test.ts --no-cache --maxWorkers=2 --minWorkers=1
 pnpm check:structure
 pnpm check:workflow-boundaries
 git diff --check
@@ -208,7 +208,7 @@ git diff --check
 ```bash
 pnpm build
 pnpm test
-pnpm --filter agent-cli exec vitest run test/smoke/collaboration-agent-acceptance.test.ts test/smoke/collaboration-edge-cases.test.ts test/smoke/multi-agent-matrix.test.ts --no-cache --maxWorkers=2 --minWorkers=1
+pnpm --filter agent-runtime exec vitest run test/smoke/collaboration-agent-acceptance.test.ts test/smoke/collaboration-edge-cases.test.ts test/smoke/multi-agent-matrix.test.ts --no-cache --maxWorkers=2 --minWorkers=1
 pnpm check:structure
 pnpm check:workflow-boundaries
 git diff --check
@@ -268,7 +268,7 @@ Agent 高级输出配置可以选择 `outputMode=prompt`（缺省兼容模式）
 ```bash
 pnpm build
 pnpm test
-pnpm --filter agent-cli exec vitest run test/smoke/structured-output-runtime.test.ts test/smoke/structured-output-collaboration.test.ts test/smoke/multi-agent-matrix.test.ts test/smoke/collaboration-agent-acceptance.test.ts test/smoke/collaboration-edge-cases.test.ts --no-cache --maxWorkers=2 --minWorkers=1
+pnpm --filter agent-runtime exec vitest run test/smoke/structured-output-runtime.test.ts test/smoke/structured-output-collaboration.test.ts test/smoke/multi-agent-matrix.test.ts test/smoke/collaboration-agent-acceptance.test.ts test/smoke/collaboration-edge-cases.test.ts --no-cache --maxWorkers=2 --minWorkers=1
 pnpm check:structure
 pnpm check:workflow-boundaries
 git diff --check

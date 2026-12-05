@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -110,19 +113,25 @@ describe("entrypoints/mcp-server", () => {
     }
   });
 
-  it("初始化显式宿主，或优先使用已有 daemon 服务", async () => {
+  it("初始化显式宿主并连接 MCP transport", async () => {
     const output = () =>
       new Writable({
         write(_chunk, _encoding, callback) {
           callback();
         },
       });
-    const host = new AgentHost();
-    vi.spyOn(host, "initialize").mockResolvedValue(undefined);
-    await runAgentMcpServer({ input: Readable.from([]), output: output(), host, app: createAgentAppRuntime({ model: "test-model" }) });
-    expect(host.initialize).toHaveBeenCalledOnce();
-    const resolveDaemonService = vi.fn(async () => createService());
-    await runAgentMcpServer({ input: Readable.from([]), output: output(), resolveDaemonService });
-    expect(resolveDaemonService).toHaveBeenCalledOnce();
+    const root = await mkdtemp(join(tmpdir(), "orbit-mcp-host-"));
+    const cwd = process.cwd();
+    process.chdir(root);
+    try {
+      const host = new AgentHost();
+      vi.spyOn(host, "initialize").mockResolvedValue(undefined);
+      await runAgentMcpServer({ input: Readable.from([]), output: output(), host, app: createAgentAppRuntime({ model: "test-model" }) });
+      expect(host.initialize).toHaveBeenCalledOnce();
+    } finally {
+      process.chdir(cwd);
+      await shutdownMastraRuntime({ root });
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

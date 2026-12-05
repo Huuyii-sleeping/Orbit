@@ -31,7 +31,7 @@ async function main(): Promise<void> {
       },
     });
     await writeJson(path.join(workspace, "apps", "agent-cli", "package.json"), {
-      name: "agent-cli",
+      name: "agent-runtime",
       private: true,
       scripts: {
         "test:regression": "node -e \"console.log('regression ok')\"",
