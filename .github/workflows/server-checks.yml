@@ -20,15 +20,16 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm --filter @orbit/runtime-contracts test
-      - run: pnpm --filter agent-cli test:builder
+      - run: pnpm --filter agent-runtime test:builder
       - run: pnpm --filter @orbit/service-auth test
       - run: pnpm --filter agent-bff test
+      - run: pnpm --filter @orbit/cli test
       - run: pnpm --filter skill-registry test
-      - run: pnpm --filter agent-cli test:workflow
-      - run: pnpm --filter agent-cli exec vitest run test/smoke/organization-model-runtime.test.ts --no-cache
+      - run: pnpm --filter agent-runtime test:workflow
+      - run: pnpm --filter agent-runtime exec vitest run test/smoke/organization-model-runtime.test.ts --no-cache
       - run: pnpm test:recovery:openbao
-      - run: pnpm --filter agent-cli test:daemon
-      - run: pnpm --filter agent-cli exec vitest run test/unit/entrypoints/server.test.ts test/unit/entrypoints/daemon.test.ts test/unit/service-api test/unit/mastra/storage test/unit/mastra/adapters/agent-runtime-adapter.test.ts test/smoke/nest-host-compatibility.test.ts --no-cache
+      - run: pnpm --filter agent-runtime test:mcp
+      - run: pnpm --filter agent-runtime exec vitest run test/unit/bootstrap/mastra-only-boundary.test.ts test/unit/entrypoints/server.test.ts test/unit/service-api test/unit/mastra/storage test/unit/mastra/adapters/agent-runtime-adapter.test.ts test/smoke/nest-host-compatibility.test.ts --no-cache
       - run: pnpm check:workflow-boundaries
       - run: pnpm check:structure
   monitoring:
