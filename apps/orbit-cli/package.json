@@ -1,0 +1,12 @@
+{
+  "name": "@orbit/cli",
+  "version": "0.1.0",
+  "description": "Command-line client for the Orbit AI Agent workspace",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "bin": { "orbit": "./src/main.js" },
+  "files": ["src"],
+  "scripts": {
+    "test": "node --test"
+  }
+}

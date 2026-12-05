@@ -14,7 +14,3 @@ export function resolveAgentHttpPort(env: NodeJS.ProcessEnv = process.env): numb
   const parsed = Number(env.AGENT_HTTP_PORT ?? DEFAULT_AGENT_HTTP_PORT);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_AGENT_HTTP_PORT;
 }
-
-export function resolveAgentServiceBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
-  return `http://127.0.0.1:${resolveAgentHttpPort(env)}`;
-}

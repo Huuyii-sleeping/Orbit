@@ -45,7 +45,7 @@ flowchart LR
 | 独立试跑 | 测已保存草稿或发布版本；配置身份、历史记录、取消、错误与结构化结果展示 | 批量用例、质量评估与版本对比，按实际需求逐步补齐 |
 | 版本 | 从保存的配置生成不可变版本；SOP 可绑定固定版本 | 验证改草稿、改模型连接后，既有 SOP 仍使用原绑定 |
 | 模型 | Mastra 注册表动态接入目录、搜索与通用 OpenAI 兼容；连接增改、软删除与恢复 | 针对可用账户做真实调用验证；协议支持不等于账户、额度和工具能力可用 |
-| CLI 与卡片 | 共用 Mastra 执行路径；显式 Agent 职责与工具策略已有隔离处理 | 每次调整公共 Runtime 时继续做交叉回归 |
+| 产品 CLI 与 Web | 共用 BFF 产品 API 和 Mastra 执行路径 | 每次调整公共 Runtime 时继续做交叉回归 |
 | 手动 SOP | Agent 节点、输入绑定、图校验、运行、节点事件、暂停与恢复等基础 | 让用户容易连接、排查并重复验证多个不同 Agent |
 | 多 Agent 协作 | 串行、条件、异构并行及复杂嵌套已完成真实 DeepSeek 业务验收，取消与审批暂停后的重启恢复均通过 | 其他供应商云端业务验证；活动请求崩溃后的续跑不在本轮承诺范围 |
 | 异构并行 | collect Parallel/Merge 已开放，支持并发限制、结果汇总及父取消；`parallelFailFast` 仍关闭 | 框架活动 sibling 取消缺口解决后再评估 fail-fast |
@@ -222,7 +222,7 @@ flowchart TD
 | Agent 节点执行及输出校验 | [agent-node-executor.ts](../apps/agent-cli/src/mastra/workflows/agent-node-executor.ts) |
 | 图发布校验与导入预览 | [publish.ts](../packages/workflow-core/src/validation/publish.ts)、[SOP 服务目录](../apps/bff/src/sops/) |
 | 单 Agent 与三 Agent 组合回归 | [agent-workbench-runtime.test.ts](../apps/agent-cli/test/smoke/agent-workbench-runtime.test.ts) |
-| CLI 与模型协议回归 | [cli-mastra-runtime.test.ts](../apps/agent-cli/test/smoke/cli-mastra-runtime.test.ts)、[multi-model-runtime.test.ts](../apps/agent-cli/test/smoke/multi-model-runtime.test.ts) |
+| 产品 CLI 与模型协议回归 | [workflow-runs-api.test.ts](../apps/bff/test/smoke/workflow-runs-api.test.ts)、[multi-model-runtime.test.ts](../apps/agent-cli/test/smoke/multi-model-runtime.test.ts) |
 
 自动编排未来的业务入口应归 BFF 的 SOP 领域；生成请求与结果契约复用共享包，模型执行留在 Runtime / Mastra 边界。出现真实复杂度再拆文件，不先铺空目录。
 
@@ -241,8 +241,8 @@ flowchart TD
 pnpm build
 pnpm --filter agent-web-console test
 pnpm --filter agent-bff test
-pnpm --filter agent-cli test:models
-pnpm --filter agent-cli exec vitest run test/smoke/agent-workbench-runtime.test.ts --no-cache
+pnpm --filter agent-runtime test:models
+pnpm --filter agent-runtime exec vitest run test/smoke/agent-workbench-runtime.test.ts --no-cache
 pnpm check:structure
 pnpm check:workflow-boundaries
 # 发布前或公共边界大幅变化时执行全仓回归

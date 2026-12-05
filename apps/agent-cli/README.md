@@ -1,15 +1,15 @@
 # Agent Runtime
 
-本目录提供 Orbit 的 Agent 服务和 CLI/TUI/MCP/Daemon 入口。配置与完整启动步骤见[项目 README](../../README.md)。
+本目录是 `agent-runtime` 服务包，提供 Orbit 的 Agent HTTP 和 MCP 宿主。服务配置和启动步骤见 [项目 README](../../README.md)。产品命令行用法见 [Orbit CLI](../orbit-cli/README.md)。
 
 ## 代码入口
 
-- `src/main.ts`、`src/entrypoints/`：终端与后台服务入口。
+- `src/entrypoints/`：Agent HTTP 和 MCP stdio 服务入口。
 - `src/bootstrap/`：配置、基础服务和 Mastra 运行端口的装配；入口显式传递配置，不通过宿主反向获取依赖。
 - `src/nest/`：NestJS Host、内部 HTTP API 和 Runtime Port 装配。
-- `src/service-api/`、`src/host/`：会话、远程客户端与宿主门面；HTTP 启动入口位于 `src/entrypoints/server.ts`。
+- `src/service-api/`、`src/host/`：会话和宿主门面。
 - `src/services/chat-service.ts`：独立的聊天与会话业务，通过 Agent / Memory Port 执行；不负责模型供应商接入。
-- `src/services/tool-call-service.ts`、`agent-skill-service.ts`：HTTP 与终端共用的工具调用和技能解析；宿主门面只转发请求。
+- `src/services/tool-call-service.ts`、`agent-skill-service.ts`：工具调用和技能解析。
 - `src/mastra/`：共享 Mastra 实例，以及 Agent、Workflow、Memory、Tool 适配器；`models/` 薄封装 Mastra 内置模型 Gateway，不维护自定义协议 Adapter。
 - `src/tools/`：公共工具协议与执行入口；MCP、安全、子 Agent、任务、定时调度、团队、工作目录和后台任务各自成目录。
 - `src/skills/`：技能发现与加载。
@@ -29,13 +29,12 @@ HTTP 服务在无 `AGENT_SERVICE_TOKEN` 时仅监听 loopback；生产必须配�
 在仓库根目录执行：
 
 ```bash
-pnpm dev:agent
-pnpm --filter agent-cli dev:server
-pnpm --filter agent-cli dev:tui-ink
-pnpm --filter agent-cli test
-pnpm --filter agent-cli test:workflow
-pnpm --filter agent-cli test:harness
-pnpm --filter agent-cli test:models
+pnpm dev:runtime
+pnpm --filter agent-runtime dev:mcp-server
+pnpm --filter agent-runtime test
+pnpm --filter agent-runtime test:workflow
+pnpm --filter agent-runtime test:harness
+pnpm --filter agent-runtime test:models
 ```
 
 MCP 传输与工具转换使用 `@mastra/mcp`，产品信任、审批与并发规则留在 `src/tools/mcp/`。

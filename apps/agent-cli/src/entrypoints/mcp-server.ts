@@ -1,10 +1,10 @@
 import type { Readable, Writable } from "node:stream";
 import { stdin, stdout } from "node:process";
+import { pathToFileURL } from "node:url";
 import { MCPServer } from "@mastra/mcp";
 import { createTool } from "@mastra/core/tools";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { resolveRunningDaemonServiceClient } from "../service-api/daemon-client.js";
 import { createAgentAppRuntime, type AgentAppRuntimeDeps } from "../bootstrap/app-runtime.js";
 import { AgentHost } from "../host/agent-host.js";
 import { createMastraAgentService } from "../bootstrap/mastra-service.js";
@@ -30,7 +30,7 @@ export function createAgentMcpServer(service: AgentMcpServiceLike) {
     tools: {
       agent_chat: createTool({
         id: "agent_chat",
-        description: "Run one message through the Agent CLI runtime.",
+        description: "Run one message through the Orbit Agent runtime.",
         inputSchema: z
           .object({ message: z.string().min(1), session_id: z.string().optional() })
           .strict(),
@@ -68,7 +68,7 @@ export function createAgentMcpServer(service: AgentMcpServiceLike) {
       }),
       agent_list_tools: createTool({
         id: "agent_list_tools",
-        description: "List tools available to the Agent CLI runtime.",
+        description: "List tools available to the Orbit Agent runtime.",
         inputSchema: z.object({}).strict(),
         outputSchema,
         execute: async () => ({ ok: true, tools: await service.toolsMetadata() }),
@@ -84,22 +84,11 @@ export type AgentMcpServerOptions = {
   service?: AgentMcpServiceLike;
   host?: AgentHost;
   app?: AgentAppRuntimeDeps;
-  resolveDaemonService?: () => Promise<AgentMcpServiceLike | null>;
 };
 
 /** 解析共享宿主后连接标准 stdio transport，不自行处理 JSON-RPC 或握手。 */
 export async function runAgentMcpServer(opts: AgentMcpServerOptions = {}): Promise<void> {
   let service = opts.service;
-  if (!service && !opts.host) {
-    service =
-      (await (
-        opts.resolveDaemonService ??
-        (async () => {
-          const resolved = await resolveRunningDaemonServiceClient();
-          return resolved?.client ?? null;
-        })
-      )()) ?? undefined;
-  }
   if (!service) {
     const host = opts.host ?? new AgentHost();
     await host.initialize();
@@ -117,5 +106,15 @@ export async function runAgentMcpServer(opts: AgentMcpServerOptions = {}): Promi
     await finished;
   } finally {
     await server.close();
+  }
+}
+
+const entry = process.argv[1];
+if (entry && import.meta.url === pathToFileURL(entry).href) {
+  try {
+    await runAgentMcpServer();
+  } catch (error) {
+    console.error(error);
+    process.exitCode = 1;
   }
 }

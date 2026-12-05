@@ -24,7 +24,6 @@ describe("harness/release-gate", () => {
       "delivery-smoke",
       "model-policy-smoke",
       "service-api-smoke",
-      "daemon-smoke",
       "regression-smoke",
       "hooks-smoke",
       "recovery-smoke",

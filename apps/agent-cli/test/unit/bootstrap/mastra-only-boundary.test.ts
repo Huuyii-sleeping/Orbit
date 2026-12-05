@@ -21,6 +21,15 @@ async function sourceText(root: string): Promise<string> {
 }
 
 describe("runtime/mastra-only-boundary", () => {
+  it("keeps Orbit as the only product terminal entrypoint", async () => {
+    for (const relativePath of ["src/main.ts", "src/cli", "src/terminal-ui", "src/entrypoints/cli-dispatcher.ts", "src/entrypoints/headless.ts"]) {
+      await expect(access(path.join(packageRoot, relativePath)), relativePath).rejects.toMatchObject({ code: "ENOENT" });
+    }
+    const root = JSON.parse(await readFile(path.join(repoRoot, "package.json"), "utf8"));
+    expect(root.scripts).not.toHaveProperty("dev:agent");
+    expect(root.scripts.dev).toBe(root.scripts.orbit);
+  });
+
   it("does not retain executable legacy Agent, Workflow, Memory, routing, or raw HTTP kernels", async () => {
     const removedFiles = [
       "src/agent-loop.ts",
@@ -55,15 +64,7 @@ describe("runtime/mastra-only-boundary", () => {
 
   it("routes every executable Agent entrypoint through the Mastra service and Nest host", async () => {
     const agentEntrypoints = [
-      ["src/entrypoints/daemon.ts", "createMastraAgentService"],
-      ["src/entrypoints/headless.ts", "createEmbeddedAgent"],
       ["src/entrypoints/mcp-server.ts", "createMastraAgentService"],
-      ["src/entrypoints/tui.ts", "../cli/tui/readline.js"],
-      ["src/entrypoints/tui-ink.tsx", "createTerminalRuntime"],
-      ["src/cli/index.ts", "createEmbeddedAgent"],
-      ["src/cli/tui/readline.ts", "createTerminalRuntime"],
-      ["src/cli/tui/runtime.ts", "createEmbeddedAgent"],
-      ["src/bootstrap/embedded-agent.ts", "createMastraAgentService"],
       ["src/entrypoints/server.ts", "createMastraAgentService"],
     ];
 

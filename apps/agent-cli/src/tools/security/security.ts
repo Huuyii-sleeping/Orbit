@@ -1,5 +1,5 @@
 import type { ChatCompletionTool } from "openai/resources/chat/completions";
-import { applyCliPermissionMode, getCliPermissionMode } from "../../cli/permissions.js";
+import { applyToolPermissionMode, getToolPermissionMode } from "./permission-mode.js";
 import { SecurityManager } from "./security-manager.js";
 import type { SecurityGateResult } from "./security-types.js";
 import { fail, parseArgsJson } from "./security-types.js";
@@ -125,7 +125,7 @@ export async function enforceSecurityGate(toolName: string, args: Record<string,
   if (bypass) {
     return { ok: true };
   }
-  const permissionModeResult = applyCliPermissionMode(toolName);
+  const permissionModeResult = applyToolPermissionMode(toolName);
   if (permissionModeResult?.ok) {
     return { ok: true };
   }
@@ -133,7 +133,7 @@ export async function enforceSecurityGate(toolName: string, args: Record<string,
     return {
       ok: false,
       blocked: fail("SECURITY_PERMISSION_MODE", permissionModeResult.blocked, {
-        mode: getCliPermissionMode(),
+        mode: getToolPermissionMode(),
       }),
     };
   }

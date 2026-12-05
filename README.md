@@ -11,8 +11,9 @@
 | 目录 | 职责 |
 | --- | --- |
 | `apps/web-console` | React + Vite 界面：Agent、聊天、Skill Hub、SOP、设置 |
+| `apps/orbit-cli` | 独立的 `orbit` 命令，使用产品 API 管理 Agent、会话和 SOP |
 | `apps/bff` | NestJS 产品 API，管理配置与版本，代理运行请求 |
-| `apps/agent-cli` | Agent 服务、Mastra Runtime，以及 CLI/TUI/MCP/Daemon 入口 |
+| `apps/agent-cli` | `agent-runtime` 服务包，提供 Agent HTTP、Mastra Runtime 和 MCP 服务 |
 | `apps/skill-registry` | 独立技能仓库，管理技能包、版本和下载 |
 | `packages/workflow-core` | 工作流模型、节点注册、校验和编译 |
 | `packages/runtime-contracts` | Agent、Workflow、Tool、Memory 运行接口 |
@@ -24,10 +25,10 @@
 调用链：
 
 ```text
-Web → BFF → Agent Service → Runtime Ports → Mastra → 模型 / 工具 / Memory
+Web / Orbit CLI → BFF → Agent Service → Runtime Ports → Mastra → 模型 / 工具 / Memory
 ```
 
-Web 只访问 BFF 的 `/api/*`。产品层使用共享契约，Mastra 的内部类型和执行状态留在运行时适配层。生产运行时锁定为 `@mastra/core@1.52.1`。
+Web 和 Orbit CLI 都访问 BFF 的 `/api/*`。产品层使用共享契约，Mastra 的内部类型和执行状态留在运行时适配层。生产运行时锁定为 `@mastra/core@1.52.1`。
 
 对外 SaaS 的认证、租户隔离现状和部署要求见 [SaaS 身份说明](docs/saas-identity.md)。默认仅开放身份和个人配置接口；SaaS `/studio` 已支持登录、组织选择和受限审批工作流，预发布联调可显式启用 [受限 Workflow 入口](docs/workflow-authenticated-entrypoint.md)，生产 IdP 与部署验收仍待完成。
 
@@ -79,7 +80,7 @@ OPENAI_BASE_URL=https://your-model-endpoint/v1
 
 ```bash
 pnpm dev:skill-registry
-pnpm --filter agent-cli dev:server
+pnpm dev:runtime
 pnpm dev:bff
 pnpm dev:web
 ```
@@ -91,11 +92,23 @@ pnpm dev:web
 | Agent Service | http://127.0.0.1:3181 |
 | Skill Registry | http://127.0.0.1:3190 |
 
-终端 Agent 使用 `pnpm dev:agent`；Ink TUI 也可使用 `pnpm --filter agent-cli dev:tui-ink`。技能仓库可用 `pnpm docker:skill-registry` 启动。
+技能仓库也可用 `pnpm docker:skill-registry` 启动。
 
-交互式 CLI/TUI 可以在未配置模型时启动，通过 `/model <模型引用>` 激活；`--print` 单次执行仍要求先配置模型。终端自然语言请求经 `AgentService → RuntimeGateway → Mastra` 执行，斜杠命令和界面渲染留在 CLI 层。`/model` 切换复用现有工具和会话宿主，装配失败时保留原配置；连接 daemon 时由 daemon 管理模型。
+### Orbit 产品 CLI
 
-`/model` 在切换前校验本地模型引用、凭据与工具能力，不调用上游；模型是否存在、密钥权限与额度仍以实际提问结果为准。`/compact [最近消息数]` 使用当前模型总结旧上下文，再通过 Mastra Memory 创建保留最近完整回合的新线程；会消耗一次模型请求。摘要持续参与后续推理，原始线程和终端历史保留，重启后继续使用新的线程。摘要、存储或配置持久化失败时保留原线程，不需要压缩时不调用模型。daemon 模式在服务端完成同样操作。
+在仓库根目录运行 `pnpm dev` 打开命令帮助。连接到正在运行的 BFF 后，可以在终端操作 Web 工作台里的 Agent、会话和 SOP。
+
+```bash
+pnpm --silent orbit status
+pnpm --silent orbit agent list
+pnpm --silent orbit session new --agent <agent-id>
+pnpm --silent orbit session send <session-id> "总结这次讨论"
+pnpm --silent orbit sop list
+pnpm --silent orbit sop run <sop-id> --version <version-id> --file inputs.json
+pnpm --silent orbit run show <run-id>
+```
+
+默认连接 `http://127.0.0.1:3182`，可通过 `ORBIT_URL` 或子命令的 `--url` 指定地址。当前支持本地或单用户部署。独立安装、可用命令和脚本输出约定见 [Orbit CLI](apps/orbit-cli/README.md)。
 
 ## 配置与数据
 
@@ -132,7 +145,7 @@ Agent 详情分为「配置」「试跑」「版本」三个页签；切换页�
 
 新建 Agent 的名称和职责必填，其余说明可以留空。可用能力默认不授权，内部管理工具收在高级工具中；输出默认使用内置文本契约，自定义 JSON Schema 在高级输出配置中编辑。操作标签只作展示，不执行工具或 SOP。
 
-独立试跑和 SOP Agent 节点使用对应草稿或固定版本的职责、输出约束及绑定技能，不继承 CLI 默认的编码助手身份和能力提示。未提供显式 system 指令的宿主对话继续使用默认提示词。
+独立试跑和 SOP Agent 节点使用对应草稿或固定版本的职责、输出约束及绑定技能。未提供显式 system 指令的宿主对话继续使用默认提示词。
 
 Agent「配置 → 高级配置 → 高级输出配置」可选择输出约束方式。默认兼容模式保持提示词约束与事后校验；「Mastra 结构化输出」将相同 Schema 交给框架，按供应商协议使用 JSON Schema、JSON 模式或受约束工具调用，最终仍校验结果。该设置随 AgentVersion 固定，修改草稿不会影响既有 SOP。上游拒绝格式、缺失结构化结果或校验失败时明确报错，不补发提示词降级请求；节点本身已配置的失败重试仍按原策略执行。普通 CLI 和没有显式请求结构化输出的对话保持现有行为。
 
@@ -158,9 +171,9 @@ ANTHROPIC_API_KEY=your-other-key
 
 ```bash
 # 无云端调用：Mastra 原生供应商工厂对接本地协议端点
-pnpm --filter agent-cli test:models
+pnpm --filter agent-runtime test:models
 # 显式云端调用，会消耗供应商额度；使用内存测试数据
-pnpm --filter agent-cli test:models:live writer reviewer
+pnpm --filter agent-runtime test:models:live writer reviewer
 ```
 
 MCP 客户端与服务端统一使用 `@mastra/mcp`，握手、工具 schema 转换和标准 stdio 传输交给框架。Orbit 保留信任名单、工具白名单、并发限制、鉴权状态、审批与脱敏。MCP 操作统一使用连接的 `requestTimeoutMs`，不再执行旧客户端独立的 `startupTimeoutMs` 计时逻辑。stdio 使用标准逐行 JSON，已移除历史 Content-Length 私有帧；业务错误通过标准 MCP `isError` 返回。

@@ -38,14 +38,12 @@ export type BashSandboxMode = "off" | "workspace-write" | "strict-readonly";
 export type PrivacyPersistenceMode = "default" | "disabled";
 export type PrivacyMemoryMode = "default" | "manual_only" | "disabled";
 export type PrivacyObservabilityMode = "default" | "minimal" | "disabled";
-export type PrivacyRemoteAttachMode = "default" | "local_only";
 export type PrivacyExternalCapabilitiesMode = "default" | "disabled" | "allowlist";
 
 export type PrivacyConfig = {
   persistenceMode: PrivacyPersistenceMode;
   memoryMode: PrivacyMemoryMode;
   observabilityMode: PrivacyObservabilityMode;
-  remoteAttachMode: PrivacyRemoteAttachMode;
   externalCapabilitiesMode: PrivacyExternalCapabilitiesMode;
   mcpAllowlist: string[];
 };
@@ -143,7 +141,6 @@ export function getPrivacyConfig(env: NodeJS.ProcessEnv = process.env): PrivacyC
       ["default", "minimal", "disabled"],
       "default",
     ),
-    remoteAttachMode: readEnum(env.AGENT_PRIVACY_REMOTE_ATTACH_MODE, ["default", "local_only"], "default"),
     externalCapabilitiesMode: readEnum(
       env.AGENT_PRIVACY_EXTERNAL_CAPABILITIES_MODE,
       ["default", "disabled", "allowlist"],
@@ -159,10 +156,6 @@ export function isLocalPersistenceEnabled(config = getPrivacyConfig()): boolean 
 
 export function isMemoryAutomationEnabled(config = getPrivacyConfig()): boolean {
   return config.memoryMode === "default";
-}
-
-export function isRemoteAttachAllowed(config = getPrivacyConfig()): boolean {
-  return config.remoteAttachMode !== "local_only";
 }
 
 export function shouldPersistObservabilityEvent(

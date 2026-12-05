@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -171,6 +174,29 @@ afterEach(async () => {
 });
 
 describe("workflow-runs API smoke", () => {
+  it("产品 CLI 导出、发布并启动 BFF 上的 SOP，运行记录可从产品 API 查询", async () => {
+    const baseUrl = await startBff(await startMockAgent());
+    const draft = createTestDraft("cli-workflow");
+    const entry = fileURLToPath(new URL("../../../orbit-cli/src/main.js", import.meta.url));
+    const exec = promisify(execFile);
+    const orbit = async (...args: string[]) => {
+      const { stdout } = await exec(process.execPath, [entry, ...args, "--url", baseUrl]);
+      return JSON.parse(stdout);
+    };
+    expect((await request(baseUrl, "/api/sops", "POST", { draft })).status).toBe(201);
+    const exported = await orbit("sop", "export", draft.id);
+    expect(exported).toMatchObject({ id: draft.id, nodes: draft.nodes, revision: 0 });
+
+    const { data: version } = await orbit("sop", "publish", draft.id, "--revision", "0");
+    const { data: run } = await orbit("sop", "run", draft.id, "--version", version.id);
+    expect(run).toMatchObject({ mode: "production", workflowId: draft.id, versionId: version.id });
+    const history = await request(baseUrl, `/api/workflow-runs?workflowId=${draft.id}`);
+    await expect(history.json()).resolves.toMatchObject({ data: [{ id: run.id }] });
+    expect(await orbit("run", "show", run.id)).toMatchObject({ data: { id: run.id, status: "queued" } });
+    await orbit("run", "cancel", run.id);
+    expect(seen).toContainEqual(expect.objectContaining({ method: "POST", path: `/workflow-runs/${run.id}/cancel` }));
+  });
+
   it("BFF 将 Agent 容量拒绝原样返回 429 和 Retry-After，不返回伪造运行", async () => {
     const upstream = await listen(createServer((_req, res) => {
       res.setHeader("Retry-After", "60");

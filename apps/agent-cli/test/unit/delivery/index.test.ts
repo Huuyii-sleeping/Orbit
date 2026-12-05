@@ -45,7 +45,7 @@ describe("delivery validation", () => {
       });
       await writeFile(path.join(workspace, "pnpm-workspace.yaml"), "packages:\n  - \"apps/*\"\n", "utf8");
       await writeJson(path.join(workspace, "apps", "agent-cli", "package.json"), {
-        name: "agent-cli",
+        name: "agent-runtime",
         private: true,
         scripts: {},
       });
@@ -87,14 +87,14 @@ describe("delivery validation", () => {
       });
       await writeFile(path.join(workspace, "pnpm-workspace.yaml"), "packages:\n  - \"apps/*\"\n", "utf8");
       await writeJson(path.join(workspace, "apps", "agent-cli", "package.json"), {
-        name: "agent-cli",
+        name: "agent-runtime",
         private: true,
         scripts: {},
       });
 
       const report = await runDeliveryValidation({
         mode: "manual",
-        changedPaths: ["apps/agent-cli/src/main.ts"],
+        changedPaths: ["apps/agent-cli/src/entrypoints/server.ts"],
       });
 
       expect(report.summary.status).toBe("failed");
@@ -129,7 +129,7 @@ describe("delivery validation", () => {
       });
       await writeFile(path.join(workspace, "pnpm-workspace.yaml"), "packages:\n  - \"apps/*\"\n", "utf8");
       await writeJson(path.join(workspace, "apps", "agent-cli", "package.json"), {
-        name: "agent-cli",
+        name: "agent-runtime",
         private: true,
         scripts: {},
       });

@@ -84,7 +84,7 @@ Registry 不迁移已有包路径；新版本包以内容哈希命名，旧版�
 | `pnpm build` | 全仓构建通过 |
 | `pnpm --filter agent-bff exec vitest run --no-cache` | 80 项通过，包含 API smoke 和存储回归 |
 | `pnpm --filter skill-registry test` | 20 项通过，包含 HTTP smoke、不可变版本和哈希验证 |
-| `pnpm --filter agent-cli test:workflow` | 84 项通过，包含并发运行、暂停恢复与重启恢复 |
+| `pnpm --filter agent-runtime test:workflow` | 84 项通过，包含并发运行、暂停恢复与重启恢复 |
 | Agent 服务、Runtime 装配和存储定向回归 | 66 项通过；完整命令见 CI workflow |
 | `pnpm check:workflow-boundaries` | 通过 |
 | `git diff --check` | 通过 |

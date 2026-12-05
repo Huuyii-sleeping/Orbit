@@ -7,9 +7,10 @@
 ```text
 orbit/
 ├── apps/
+│   ├── orbit-cli/         # Orbit 产品命令行
 │   ├── web-console/       # 产品界面
 │   ├── bff/               # 产品 API、配置、版本和运行投影
-│   ├── agent-cli/         # Agent 执行服务与终端入口
+│   ├── agent-cli/         # agent-runtime 执行服务
 │   └── skill-registry/    # 技能发布、查询和下载
 ├── packages/
 │   ├── workflow-core/     # 工作流模型、校验和编译
@@ -27,7 +28,7 @@ orbit/
 ## 调用关系
 
 ```text
-Web → BFF → Agent HTTP / RuntimeGateway → Mastra → 模型、工具、Memory
+Web / Orbit CLI → BFF → Agent HTTP / RuntimeGateway → Mastra → 模型、工具、Memory
        └→ Skill Registry
 ```
 
@@ -69,33 +70,24 @@ Web 与 BFF 使用共享契约，不依赖 Mastra DSL 或 snapshot。`workflow-c
 
 | 目录 | 职责 |
 | --- | --- |
-| `entrypoints/`、`cli/` | HTTP、Daemon、MCP、CLI、TUI 启动与交互 |
+| `entrypoints/` | HTTP 和 MCP stdio 服务入口 |
 | `bootstrap/` | 配置、基础服务与 Mastra 端口装配 |
 | `nest/` | HTTP Controller、领域模块和运行端口注入 |
-| `host/`、`service-api/` | 会话宿主、门面与远程客户端 |
+| `host/`、`service-api/` | 会话宿主和门面 |
 | `services/` | 多入口复用的聊天、工具、技能和治理服务 |
 | `mastra/` | Agent、Workflow、Memory、Tool 适配与状态存储 |
 | `tools/` | 公共协议和执行分发；复杂工具按能力分目录 |
 | `workflows/` | 节点执行器与编译上下文 |
 | `config/`、`models/` | 环境与连接配置、模型预算策略 |
 | `skills/`、`prompt/`、`hooks/` | 技能加载、提示词组装和扩展钩子 |
-| `security/`、`audit/`、`observability/`、`governance/` | 权限、数据保护、审计和观测 |
-| `delivery/`、`terminal-ui/`、`lib/` | 交付验证、终端展示和公共工具 |
+| `security/`、`audit/`、`observability/` | 权限、数据保护、审计和观测 |
+| `delivery/`、`lib/` | 交付验证和公共工具 |
 
 `tools/mcp/`、`security/`、`subagent/`、`tasks/`、`scheduler/`、`team/`、`worktree/`、`background/` 分别管理对应能力。单测在 `test/unit/` 镜像源码目录，集成验证在 `test/smoke/`。
 
-终端代码按以下边界组织，入口及原公共导出路径保留：
+## Orbit CLI
 
-| 路径 | 职责 |
-| --- | --- |
-| `bootstrap/embedded-agent.ts` | CLI、headless 和 TUI 共用的本地宿主初始化与 Mastra 装配 |
-| `cli/commands/` | 草稿、审批、会话、运行设置和导航命令；`commands.ts` 负责分发 |
-| `cli/ui/` | 主题与排版、帮助、能力目录、运行状态和会话面板；`ui.ts` 负责公共导出 |
-| `cli/tui/` | readline 交互、面板、快捷键与面板状态、命令适配，以及两种 TUI 共用的宿主和模型切换 |
-| `cli/ink/controller.ts` | Ink 的会话、输入与定时任务控制，不承担组件渲染 |
-| `terminal-ui/` | Ink/React 展示组件 |
-
-本地模型切换只替换 Mastra 服务装配，复用工具服务和会话宿主；成功后才更新当前模型及环境。终端不维护独立模型客户端或另一套 Agent 执行循环。
+`apps/orbit-cli/src/main.js` 解析命令并输出 JSON，`commands.js` 定义产品操作，`api.js` 调用 BFF 产品接口。
 
 ## Skill Registry 与共享包
 
@@ -122,4 +114,4 @@ Registry 的 `main.ts` 负责装配，`http/` 处理协议，`registry/` 维护�
 
 已移除无生产调用的直接 OpenAI 客户端、消息修补器、备用 LLM executor 和旧 Agent recovery 状态机。没有启用第二套重试或恢复引擎。
 
-文件、Bash、任务板、审批和定时工具具有工作目录权限、持久化数据或产品协议，不能用同名框架工具直接等价替换。手动上下文 compact 仍是 TUI 功能，Mastra Memory 的历史窗口不能等价替代它；当前继续保留，不将其宣称为框架自动摘要。Workflow 节点级重试含幂等约束、默认输出和错误路由语义，继续在 IR 适配处保留。
+文件、Bash、任务板、审批和定时工具具有工作目录权限、持久化数据或产品协议，不能用同名框架工具直接等价替换。会话上下文压缩由 Agent 服务协调 Mastra Memory。Workflow 节点级重试含幂等约束、默认输出和错误路由语义，继续在 IR 适配处保留。
