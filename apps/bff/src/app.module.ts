@@ -1,3 +1,4 @@
+import { AgentBuilderModule } from "./agent-builder/agent-builder.module.js";
 import { Module } from "@nestjs/common";
 import type { AgentProxyOptions } from "./runtime-connection/agent-proxy.service.js";
 import { AgentsModule } from "./agents/agents.module.js";
@@ -33,6 +34,7 @@ export class AppModule {
     const organizationSkills = OrganizationSkillsModule.register(database, options.organizationSkillsEnabled === true);
     const sops = SopsModule.register(options, database, versions);
     const runs = WorkflowRunsModule.register({ runtime, database, versions, sops });
+    const agents = AgentsModule.register({ store, database, versions, skills, runs, runtime });
     return {
       module: AppModule,
       imports: [
@@ -46,7 +48,8 @@ export class AppModule {
         skills,
         sops,
         runs,
-        AgentsModule.register({ store, database, versions, skills, runs, runtime }),
+        agents,
+        AgentBuilderModule.register([store, agents, skills, runtime]),
       ],
     };
   }

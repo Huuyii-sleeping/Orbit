@@ -1,3 +1,4 @@
+import { localBuilderBoundary } from "./agent-builder/local-builder-boundary.js";
 import { NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { WORKFLOW_PAYLOAD_LIMITS } from "@orbit/workflow-core";
@@ -60,6 +61,8 @@ export async function createBffHttpServer(options: BffServerOptions): Promise<Se
       app.use(saas.boundary);
       app.use(traffic!.middleware);
     } else {
+      app.use("/api/agent-builder", localBuilderBoundary);
+
       app.use((_req: unknown, res: { setHeader(name: string, value: string): void }, next: () => void) => {
         applyHeaderSetters(res);
         next();

@@ -100,6 +100,13 @@ export class AgentProxyService {
     return body.ok === true && body.ready === true;
   }
 
+  /** 受信搭建流复用鉴权、出口与取消机制。 */
+  builderTurnStream(body: unknown, signal: AbortSignal): Promise<Response> {
+    return this.fetchStream(upstreamUrl(this.agentBaseUrl, "/agent-builder/turn"), {
+      method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+  }
+
   async sessions(): Promise<ProxyResult> {
     return this.proxyJson({ method: "GET", pathname: "/sessions" });
   }

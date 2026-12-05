@@ -40,9 +40,10 @@ describe("Agent tenant HTTP boundary", () => {
     expect((await fetch(`${base}/workflow-runs/run`, { headers: { Authorization: headers.Authorization } })).status).toBe(401);
     expect((await fetch(`${base}/workflow-runs/run`, { headers: { ...headers, [SERVICE_TENANT_HEADER]: "invalid" } })).status).toBe(401);
     expect(await (await fetch(`${base}/workflow-runs/run`, { headers })).json()).toEqual({ identity: tenant });
-    for (const path of ["/sessions", "/internal/mastra/workflows", "/events", "/models", "/workflow-runs/%72un"]) {
+    for (const path of ["/agent-builder/turn", "/sessions", "/internal/mastra/workflows", "/events", "/models", "/workflow-runs/%72un"]) {
       expect((await fetch(`${base}${path}`, { headers })).status, path).toBe(403);
     }
+    expect((await fetch(`${base}/agent-builder/turn`, { method: "POST", headers, body: "{}" })).status).toBe(403);
     const duplicateStatus = await new Promise<number>((resolve, reject) => {
       const req = request(`${base}/workflow-runs/run`, {
         headers: { Authorization: headers.Authorization, [SERVICE_TENANT_HEADER]: [headers[SERVICE_TENANT_HEADER], headers[SERVICE_TENANT_HEADER]] },

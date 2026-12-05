@@ -246,11 +246,17 @@ describe("Nest Agent host compatibility", () => {
   it("rejects oversized and compressed JSON before calling the runtime", async () => {
     const service = createService();
     const base = await listen(await createNestAgentHttpServer(service, { mastra: new Mastra({}) }));
-    const oversized = await fetch(`${base}/workflow-runs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "x".repeat(2_097_152) }) });
-    expect(oversized.status).toBe(413);
-    expect(await oversized.json()).toMatchObject({ error: { code: "REQUEST_BODY_TOO_LARGE" } });
-    const compressed = await fetch(`${base}/workflow-runs`, { method: "POST", headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" }, body: "invalid compressed body" });
-    expect(compressed.status).toBe(415);
+    for (const path of ["/workflow-runs", "/agent-builder/turn"]) {
+      const oversized = await fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "x".repeat(2_097_152) }) });
+      expect(oversized.status, path).toBe(413);
+      expect(await oversized.json()).toMatchObject({ error: { code: "REQUEST_BODY_TOO_LARGE" } });
+      const compressed = await fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" }, body: "invalid compressed body" });
+      expect(compressed.status, path).toBe(415);
+    }
+    // 未归纳历史可能超过框架默认 100KB；仍进入领域校验，而不提前被默认解析器拒绝。
+    const large = await fetch(`${base}/agent-builder/turn`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: "x".repeat(150_000) }) });
+    expect(large.status).toBe(200);
+    expect(await large.text()).toContain("搭建上下文无效");
     const malformed = await fetch(`${base}/workflow-runs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"secret":' });
     expect(malformed.status).toBe(400);
     expect(JSON.stringify(await malformed.json())).not.toContain("secret");

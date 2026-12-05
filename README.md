@@ -4,6 +4,8 @@
 
 当前开发顺序、阶段状态与验收标准见 [开发路线](docs/development-roadmap.md)。
 
+本地配置助手的后端会话、受控工具与设计记忆策略见 [Memory / Context 说明](docs/agent-builder-memory.md)；本次接口不向共享 SaaS 开放。
+
 ## 项目结构
 
 | 目录 | 职责 |
