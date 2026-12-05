@@ -1,3 +1,4 @@
+import { AgentBuilderRuntimeModule } from "./agent-builder/agent-builder.module.js";
 import { DynamicModule, Module } from "@nestjs/common";
 import type { Mastra } from "@mastra/core/mastra";
 import { MastraModule } from "@mastra/nestjs";
@@ -33,6 +34,7 @@ export class AgentAppModule {
       imports: [
         runtime,
         AgentRuntimeModule.register(runtime),
+        AgentBuilderRuntimeModule.register(options.mastra),
         WorkflowRuntimeModule.register(runtime),
         ToolExecutionModule.register(runtime),
         MemoryRuntimeModule.register(runtime),

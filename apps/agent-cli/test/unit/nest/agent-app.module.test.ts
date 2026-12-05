@@ -24,6 +24,7 @@ describe("nest/agent-app.module", () => {
     expect(names).toEqual([
       "RuntimeGatewayModule",
       "AgentRuntimeModule",
+      "AgentBuilderRuntimeModule",
       "WorkflowRuntimeModule",
       "ToolExecutionModule",
       "MemoryRuntimeModule",

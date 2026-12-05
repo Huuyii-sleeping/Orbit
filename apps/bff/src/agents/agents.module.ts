@@ -22,6 +22,7 @@ export class AgentsModule {
       module: AgentsModule,
       imports: [options.store, options.database, options.versions, options.skills, options.runs, options.runtime],
       controllers: [AgentsController, AgentVersionsController, AgentWorkbenchController],
+      exports: [AgentProfileService],
       providers: [
         AgentProfileService,
         AgentProfileRepository,

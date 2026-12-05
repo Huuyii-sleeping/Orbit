@@ -223,11 +223,11 @@ export class AgentProfileService {
   }
 
   /** Creates and persists a new agent profile. */
-  async createAgent(input: unknown): Promise<AgentProfile> {
+  async createAgent(input: unknown, reservedId: string = randomUUID()): Promise<AgentProfile> {
     const now = Date.now();
     const inputRecord = asRecord(input);
     const agent = normalizeAgentProfile(
-      { ...mergeAgentProfileInput(defaultAgentProfile, input), id: randomUUID(), revision: 0, createdAt: now, updatedAt: now },
+      { ...mergeAgentProfileInput(defaultAgentProfile, input), id: reservedId, revision: 0, createdAt: now, updatedAt: now },
       randomUUID(),
       now,
     );
@@ -235,7 +235,10 @@ export class AgentProfileService {
     const validated = await this.validateAgentSkillBindings(agent, {
       dropUnavailable: !Array.isArray(inputRecord.skillIds) && !Array.isArray(inputRecord.skills),
     });
-    await this.store.update((agents) => [validated, ...agents]);
+    await this.store.update((agents) => {
+      if (agents.some(agent => agent.id === reservedId)) throw new AgentRevisionConflictError();
+      return [validated, ...agents];
+    });
     return validated;
   }
 

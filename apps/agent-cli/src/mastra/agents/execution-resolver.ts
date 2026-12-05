@@ -1,3 +1,4 @@
+import type { InputProcessorOrWorkflow } from "@mastra/core/processors";
 import { stableSerialize } from "@orbit/workflow-core";
 import { resolveVersionSkillInstructions } from "./skill-instructions.js";
 import type {
@@ -53,6 +54,9 @@ export type MastraAgentStreamOutput = {
 };
 
 export type MastraAgentExecutionOptions = {
+  maxSteps?: number;
+  inputProcessors?: InputProcessorOrWorkflow[];
+  modelSettings?: { maxOutputTokens: number };
   runId: string;
   abortSignal: AbortSignal;
   requestContext: RequestContext;

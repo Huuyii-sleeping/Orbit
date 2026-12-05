@@ -19,6 +19,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - run: pnpm --filter @orbit/runtime-contracts test
+      - run: pnpm --filter agent-cli test:builder
       - run: pnpm --filter @orbit/service-auth test
       - run: pnpm --filter agent-bff test
       - run: pnpm --filter skill-registry test
